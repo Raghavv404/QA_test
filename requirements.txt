@@ -1,0 +1,20 @@
+# Core ML & Vision
+torch>=2.6.0
+torchvision>=0.21.0
+anomalib>=2.6.0
+timm
+lightning
+
+# SAM2 (install from official repo or local ./tools/sam2)
+# pip install git+https://github.com/facebookresearch/sam2.git
+sam2
+
+# Image processing & plotting
+opencv-python>=4.10.0
+numpy>=2.0.0
+pillow>=11.0.0
+matplotlib>=3.10.0
+pyyaml>=6.0
+
+# Stage 4 UI
+streamlit>=1.40.0

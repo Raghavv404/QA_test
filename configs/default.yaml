@@ -1,0 +1,29 @@
+# Central configuration for the 4-stage QA inspection pipeline
+
+paths:
+  data_root: ./data
+  outputs_root: ./outputs
+  sam2_checkpoint: ./tools/sam2/checkpoints/sam2.1_hiera_tiny.pt
+  sam2_config: configs/sam2.1/sam2.1_hiera_t.yaml
+
+stage1:
+  target_size: 256
+  points_per_side: 16
+  points_per_batch: 32
+  min_area_ratio: 0.05
+  max_area_ratio: 0.75
+  pad_ratio: 0.10
+
+stage2:
+  category: metal_nut
+  backbone: wide_resnet50_2
+  coreset_sampling_ratio: 0.01
+  anomaly_threshold: 0.50
+
+stage3:
+  ollama_url: http://127.0.0.1:11434/api/generate
+  model: llava-phi3
+  fallback_model: moondream
+
+stage4:
+  confidence_threshold: 0.95

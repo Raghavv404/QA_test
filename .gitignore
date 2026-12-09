@@ -1,0 +1,33 @@
+# Virtual environments
+vevn/
+.venv/
+venv/
+env/
+
+# Datasets & external cloned tools / model weights
+data/
+tools/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+
+# Generated outputs, crops, heatmaps, and evaluation artifacts
+outputs/
+eval/
+**/eval/
+.stage2/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# OS & editor files
+.DS_Store
+.vscode/
+.idea/
+*.log
