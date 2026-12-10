@@ -47,15 +47,22 @@ def load_sam2_generator(
     device: str | None = None,
     points_per_side: int = 16,
     points_per_batch: int = 32,
+    encoder_size: int = 1024,
 ) -> SAM2AutomaticMaskGenerator:
     """Load SAM2 and wrap it in SAM2AutomaticMaskGenerator."""
     device = device or get_device()
-    sam2_model = build_sam2(model_cfg, checkpoint, device=device)
-    return SAM2AutomaticMaskGenerator(
+    overrides = [] if encoder_size == 1024 else [f"model.image_size={encoder_size}"]
+    sam2_model = build_sam2(model_cfg, checkpoint, device=device, hydra_overrides_extra=overrides)
+    generator = SAM2AutomaticMaskGenerator(
         sam2_model,
         points_per_side=points_per_side,
         points_per_batch=points_per_batch,
+        **({"pred_iou_thresh": 0.6, "stability_score_thresh": 0.85} if overrides else {}),
     )
+    if overrides:
+        # SAM2's image predictor otherwise assumes the default 1024px feature sizes.
+        generator.predictor._bb_feat_sizes = [(encoder_size // s,) * 2 for s in (4, 8, 16)]
+    return generator
 
 
 def select_part_mask(
@@ -130,13 +137,18 @@ def _rotate_image_and_mask(
     image_rgb: np.ndarray, mask_u8: np.ndarray, angle_deg: float, bg_color: tuple[int, int, int]
 ) -> tuple[np.ndarray, np.ndarray]:
     h, w = image_rgb.shape[:2]
-    center = (w / 2.0, h / 2.0)
+    center = ((w - 1) / 2.0, (h - 1) / 2.0)
     mat = cv2.getRotationMatrix2D(center, angle_deg, 1.0)
+    cosine, sine = abs(mat[0, 0]), abs(mat[0, 1])
+    rotated_w = math.ceil(w * cosine + h * sine)
+    rotated_h = math.ceil(w * sine + h * cosine)
+    mat[:, 2] += ((rotated_w - w) / 2, (rotated_h - h) / 2)
+    size = (rotated_w, rotated_h)
     rot_img = cv2.warpAffine(
-        image_rgb, mat, (w, h), flags=cv2.INTER_LINEAR, borderValue=bg_color
+        image_rgb, mat, size, flags=cv2.INTER_LINEAR, borderValue=bg_color
     )
     rot_mask = cv2.warpAffine(
-        mask_u8, mat, (w, h), flags=cv2.INTER_NEAREST, borderValue=0
+        mask_u8, mat, size, flags=cv2.INTER_NEAREST, borderValue=0
     )
     return rot_img, rot_mask
 
@@ -162,6 +174,7 @@ def crop_and_normalize(
             if rw < rh:
                 angle += 90.0
             image_rgb, mask_u8 = _rotate_image_and_mask(image_rgb, mask_u8, angle, bg_color)
+            h, w = mask_u8.shape
 
     ys, xs = np.where(mask_u8 > 0)
     if len(xs) == 0:
@@ -265,6 +278,7 @@ def main():
     parser.add_argument("--target_size", type=int, default=256)
     parser.add_argument("--points_per_side", type=int, default=16)
     parser.add_argument("--points_per_batch", type=int, default=32)
+    parser.add_argument("--encoder_size", type=int, choices=(512, 1024), default=1024)
     parser.add_argument("--align_orientation", action="store_true")
     parser.add_argument("--save_viz", action="store_true")
     parser.add_argument(
@@ -291,6 +305,7 @@ def main():
         device=device,
         points_per_side=args.points_per_side,
         points_per_batch=args.points_per_batch,
+        encoder_size=args.encoder_size,
     )
     print(f"[info] Model loaded in {time.time() - t0:.2f}s")
 
@@ -298,6 +313,8 @@ def main():
     print(f"[info] Processing {len(image_paths)} balanced sample(s) ...")
 
     records = []
+    fallback_generator = None
+    dense_generator = None
     for idx, img_path in enumerate(image_paths):
         bgr = cv2.imread(str(img_path))
         if bgr is None:
@@ -306,9 +323,33 @@ def main():
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
         t_start = time.time()
+        category = img_path.parent.parent.parent.name
         with torch.inference_mode():
             masks = generator.generate(rgb)
-        selected = select_part_mask(masks, rgb.shape)
+        used_encoder_size = args.encoder_size
+        if args.encoder_size == 1024:
+            selected = select_part_mask(masks, rgb.shape)
+        else:
+            # Prefer a full part over a fragment when the coarse pass provides both.
+            min_area = {"screw": 0.075, "metal_nut": 0.30}.get(category, 0.05)
+            max_area = 0.25 if category == "screw" else 0.75
+            selected = select_part_mask(masks, rgb.shape, min_area, max_area)
+            image_area = rgb.shape[0] * rgb.shape[1]
+            if selected is None or not min_area <= selected["area"] / image_area <= max_area:
+                if fallback_generator is None:
+                    fallback_generator = load_sam2_generator(
+                        args.checkpoint, args.model_cfg, device, points_per_side=8
+                    )
+                with torch.inference_mode():
+                    masks = fallback_generator.generate(rgb)
+                selected = select_part_mask(masks, rgb.shape)
+                used_encoder_size = 1024
+                if selected is None or not min_area <= selected["area"] / image_area <= max_area:
+                    if dense_generator is None:
+                        dense_generator = load_sam2_generator(args.checkpoint, args.model_cfg, device)
+                    with torch.inference_mode():
+                        masks = dense_generator.generate(rgb)
+                    selected = select_part_mask(masks, rgb.shape)
         if selected is None:
             print(f"[warn] No masks generated for {img_path}, skipping")
             continue
@@ -323,7 +364,6 @@ def main():
 
         defect_class = img_path.parent.name
         split_name = img_path.parent.parent.name
-        category = img_path.parent.parent.parent.name
         stem = f"{idx:02d}_{category}_{defect_class}_{img_path.stem}"
         if args.preserve_structure:
             rel_dir = out_dir / category / split_name / defect_class
@@ -331,7 +371,8 @@ def main():
             crop_path = rel_dir / img_path.name
         else:
             crop_path = crops_dir / f"{stem}.png"
-        cv2.imwrite(str(crop_path), cv2.cvtColor(crop_rgb, cv2.COLOR_RGB2BGR))
+        if not cv2.imwrite(str(crop_path), cv2.cvtColor(crop_rgb, cv2.COLOR_RGB2BGR)):
+            raise OSError(f"Could not write crop: {crop_path}")
 
         if args.save_viz:
             viz_path = viz_dir / f"{stem}_viz.png"
@@ -352,6 +393,7 @@ def main():
                 "bbox_xywh": bbox,
                 "area_ratio": round(area_ratio, 4),
                 "num_candidate_masks": len(masks),
+                "encoder_size": used_encoder_size,
                 "latency_ms": round(latency_ms, 1),
             }
         )

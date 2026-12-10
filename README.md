@@ -63,3 +63,88 @@ Raw Image ─▶ [Stage 1: SAM2] ─▶ [Stage 2: PatchCore] ─▶ [Stage 3: Ol
   ```bash
   streamlit run stage4_ui/hello_world.py
   ```
+
+## Phase 2 evaluation on Stage 1 crops
+
+From the repository root, crop the train and test images for both MVTec AD
+categories, preserving the dataset layout:
+
+```bash
+export MPLBACKEND=Agg
+python stage1_seg/segment_and_crop.py \
+  --input_dirs data/metal_nut/train data/metal_nut/test data/screw/train data/screw/test \
+  --checkpoint tools/sam2/checkpoints/sam2.1_hiera_tiny.pt \
+  --output_dir outputs/phase2_cropped/crops_512 \
+  --num_samples 815 --preserve_structure \
+  --encoder_size 512 --points_per_side 4 --points_per_batch 16
+```
+
+The 512 px encoder configuration reduces CPU time and retries implausible masks
+with the default 1024 px encoder. Saved crops are 256 px. The metadata records
+the input path, crop path, bounding box, and encoder size for each image.
+
+```bash
+for category in metal_nut screw; do
+  python stage2/train_and_eval.py --cropped \
+    --data_root outputs/phase2_cropped/crops_512 \
+    --category "$category" --output_dir "outputs/phase2_cropped/$category"
+done
+```
+
+PatchCore fits on `train/good`. Anomalib splits the labeled evaluation crops
+evenly by clean/defective label with seed 42. The script selects the threshold on
+the validation half and applies it to the held-out half. Each run saves a
+checkpoint, per-image scores with split labels, validation and held-out metrics,
+the validation threshold tradeoff, and sample held-out heatmap overlays. Clean
+referral rate here is the fraction of clean images flagged by PatchCore.
+
+### Phase 2 baseline results
+
+SAM2 produced 815 crops. PatchCore fit on 220 clean metal-nut crops and 320 clean
+screw crops. The table uses the high-recall threshold selected on validation.
+
+| Category | Threshold | Validation recall | Validation clean flagged | Held-out recall | Held-out clean flagged |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Metal nut | 0.5000 | 100% (46/46) | 0% (0/11) | 97.87% (46/47) | 0% (0/11) |
+| Screw | 0.4795 | 98.31% (58/59) | 35% (7/20) | 100% (60/60) | 28.57% (6/21) |
+
+Both categories exceeded 98% recall on validation. On held-out crops, metal-nut
+recall fell below that target and screw false positives exceeded 10%. The missed
+metal nut, `metal_nut/test/bent/007.png`, lost part of a visible bent tab during
+segmentation. The thresholds above were applied to the held-out crops as selected
+on validation.
+
+## Phase 3 defect classification
+
+Export plain heatmaps and scores from the saved Phase 2 checkpoints:
+
+```bash
+export MPLBACKEND=Agg
+for category in metal_nut screw; do
+  checkpoint="outputs/phase2_cropped/$category/Patchcore/$category/v0/weights/lightning/model.ckpt"
+  python stage2/train_and_eval.py --cropped \
+    --data_root outputs/phase2_cropped/crops_512 --category "$category" \
+    --checkpoint "$checkpoint" --save_heatmaps \
+    --output_dir "outputs/phase3_inputs/$category"
+done
+```
+
+With Ollama running and the model available locally, run the labeled evaluation:
+
+```bash
+for model in llava-phi3 moondream; do
+  for category in metal_nut screw; do
+    python -m stage3_vlm.classify --model "$model" --category "$category" \
+      --inputs "outputs/phase3_inputs/$category" \
+      --output "outputs/phase3/$category-$model.json" --per_class 2
+  done
+done
+```
+
+The prompt receives a side-by-side crop and heatmap, the part category, and the
+PatchCore score. Ollama returns a JSON label and confidence. Ground-truth labels
+are used for evaluation after prediction. The report includes separate validation
+and held-out confusion matrices, accuracy by confidence bin, and accuracy and
+coverage above 95% confidence. Use `--per_class 0` for the full split. The
+confidence is self-reported and requires live evaluation before it can inform
+Phase 4 routing.

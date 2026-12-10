@@ -106,17 +106,14 @@ def main():
     for batch in predictions:
         image_paths = batch.image_path if isinstance(batch.image_path, list) \
                       else [batch.image_path]
-        pred_scores = batch.pred_score
-        pred_labels = batch.pred_label
+        pred_scores = batch.pred_score.reshape(-1)
+        pred_labels = batch.pred_label.reshape(-1)
         anomaly_maps = batch.anomaly_map
 
         for i, img_path in enumerate(image_paths):
             total_images += 1
-            score = float(pred_scores[i]) if hasattr(pred_scores, "__len__") \
-                    else float(pred_scores)
-            label = "DEFECT" if bool(
-                pred_labels[i] if hasattr(pred_labels, "__len__") else pred_labels
-            ) else "clean"
+            score = float(pred_scores[i])
+            label = "DEFECT" if bool(pred_labels[i]) else "clean"
             print(f"    {Path(img_path).name}: score={score:.4f}  pred={label}")
 
             if n_saved < args.num_test_samples:
