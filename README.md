@@ -148,3 +148,46 @@ and held-out confusion matrices, accuracy by confidence bin, and accuracy and
 coverage above 95% confidence. Use `--per_class 0` for the full split. The
 confidence is self-reported and requires live evaluation before it can inform
 Phase 4 routing.
+
+## Phase 4 inspection API and review dashboard
+
+Start Ollama with the configured model (`llava-phi3` by default). From the
+repository root, run the API and dashboard in separate terminals using the
+project virtual environment:
+
+```bash
+python -m pipeline.api
+```
+
+```bash
+python -m streamlit run stage4_ui/dashboard.py --server.address 127.0.0.1
+```
+
+Send a PNG or JPEG as the request body, with `metal_nut` or `screw` in the
+category query parameter:
+
+```bash
+curl --fail-with-body 'http://127.0.0.1:8080/inspect?category=metal_nut' \
+  -H 'Content-Type: image/png' \
+  --data-binary @data/metal_nut/test/bent/000.png
+```
+
+The response contains the inspection ID, PatchCore score, VLM label and
+confidence when available, routing reason, and timings. Refresh the dashboard
+to view the queued inspection, compare the original, crop, and heatmap, and save
+a pass or fail decision. Inspection artifacts and the SQLite review history
+are saved under `outputs/phase4`. If you override `--root` for the API, give the
+dashboard the same value after `--`.
+
+Automatic decisions are off by default while Phase 3 confidence remains
+unverified. Starting the API with `--enable-auto` enables the POC routing rule:
+a known prediction strictly above the configured confidence threshold passes
+for `good` and fails for a defect label. Equal or lower confidence, `unknown`,
+and inference errors go to review.
+
+To inspect one image directly from the terminal and populate the same dashboard
+queue, run:
+
+```bash
+python -m pipeline.inspect --category screw --image data/screw/test/thread_top/000.png
+```

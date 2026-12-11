@@ -133,6 +133,51 @@ def select_part_mask(
     return max(masks, key=lambda m: m["area"])
 
 
+
+class PartSegmenter:
+    """Run SAM2 with the same mask selection and fallback policy across entry points."""
+
+    def __init__(self, checkpoint, model_cfg, device, encoder_size, points_per_side, points_per_batch):
+        self.checkpoint = checkpoint
+        self.model_cfg = model_cfg
+        self.device = device
+        self.encoder_size = encoder_size
+        self.generator = load_sam2_generator(
+            checkpoint, model_cfg, device, points_per_side, points_per_batch, encoder_size
+        )
+        self.fallback_generator = None
+        self.dense_generator = None
+
+    def segment(self, rgb: np.ndarray, category: str):
+        with torch.inference_mode():
+            masks = self.generator.generate(rgb)
+        used_encoder_size = self.encoder_size
+        if self.encoder_size == 1024:
+            selected = select_part_mask(masks, rgb.shape)
+        else:
+            # Prefer a full part over a fragment when the coarse pass provides both.
+            min_area = {"screw": 0.075, "metal_nut": 0.30}.get(category, 0.05)
+            max_area = 0.25 if category == "screw" else 0.75
+            selected = select_part_mask(masks, rgb.shape, min_area, max_area)
+            image_area = rgb.shape[0] * rgb.shape[1]
+            if selected is None or not min_area <= selected["area"] / image_area <= max_area:
+                if self.fallback_generator is None:
+                    self.fallback_generator = load_sam2_generator(
+                        self.checkpoint, self.model_cfg, self.device, points_per_side=8
+                    )
+                with torch.inference_mode():
+                    masks = self.fallback_generator.generate(rgb)
+                selected = select_part_mask(masks, rgb.shape)
+                used_encoder_size = 1024
+                if selected is None or not min_area <= selected["area"] / image_area <= max_area:
+                    if self.dense_generator is None:
+                        self.dense_generator = load_sam2_generator(self.checkpoint, self.model_cfg, self.device)
+                    with torch.inference_mode():
+                        masks = self.dense_generator.generate(rgb)
+                    selected = select_part_mask(masks, rgb.shape)
+        return selected, used_encoder_size, len(masks)
+
+
 def _rotate_image_and_mask(
     image_rgb: np.ndarray, mask_u8: np.ndarray, angle_deg: float, bg_color: tuple[int, int, int]
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -299,13 +344,9 @@ def main():
     device = get_device()
     print(f"[info] Loading SAM2 ({args.model_cfg}) on {device} ...")
     t0 = time.time()
-    generator = load_sam2_generator(
-        checkpoint=args.checkpoint,
-        model_cfg=args.model_cfg,
-        device=device,
-        points_per_side=args.points_per_side,
-        points_per_batch=args.points_per_batch,
-        encoder_size=args.encoder_size,
+    segmenter = PartSegmenter(
+        args.checkpoint, args.model_cfg, device, args.encoder_size,
+        args.points_per_side, args.points_per_batch,
     )
     print(f"[info] Model loaded in {time.time() - t0:.2f}s")
 
@@ -313,8 +354,6 @@ def main():
     print(f"[info] Processing {len(image_paths)} balanced sample(s) ...")
 
     records = []
-    fallback_generator = None
-    dense_generator = None
     for idx, img_path in enumerate(image_paths):
         bgr = cv2.imread(str(img_path))
         if bgr is None:
@@ -324,32 +363,7 @@ def main():
 
         t_start = time.time()
         category = img_path.parent.parent.parent.name
-        with torch.inference_mode():
-            masks = generator.generate(rgb)
-        used_encoder_size = args.encoder_size
-        if args.encoder_size == 1024:
-            selected = select_part_mask(masks, rgb.shape)
-        else:
-            # Prefer a full part over a fragment when the coarse pass provides both.
-            min_area = {"screw": 0.075, "metal_nut": 0.30}.get(category, 0.05)
-            max_area = 0.25 if category == "screw" else 0.75
-            selected = select_part_mask(masks, rgb.shape, min_area, max_area)
-            image_area = rgb.shape[0] * rgb.shape[1]
-            if selected is None or not min_area <= selected["area"] / image_area <= max_area:
-                if fallback_generator is None:
-                    fallback_generator = load_sam2_generator(
-                        args.checkpoint, args.model_cfg, device, points_per_side=8
-                    )
-                with torch.inference_mode():
-                    masks = fallback_generator.generate(rgb)
-                selected = select_part_mask(masks, rgb.shape)
-                used_encoder_size = 1024
-                if selected is None or not min_area <= selected["area"] / image_area <= max_area:
-                    if dense_generator is None:
-                        dense_generator = load_sam2_generator(args.checkpoint, args.model_cfg, device)
-                    with torch.inference_mode():
-                        masks = dense_generator.generate(rgb)
-                    selected = select_part_mask(masks, rgb.shape)
+        selected, used_encoder_size, candidate_count = segmenter.segment(rgb, category)
         if selected is None:
             print(f"[warn] No masks generated for {img_path}, skipping")
             continue
@@ -392,17 +406,17 @@ def main():
                 "crop_path": str(crop_path),
                 "bbox_xywh": bbox,
                 "area_ratio": round(area_ratio, 4),
-                "num_candidate_masks": len(masks),
+                "num_candidate_masks": candidate_count,
                 "encoder_size": used_encoder_size,
                 "latency_ms": round(latency_ms, 1),
             }
         )
         print(
             f"  [{idx + 1:02d}/{len(image_paths)}] {category}/{defect_class}/{img_path.name} "
-            f"area={area_ratio:.2%} masks={len(masks)} {latency_ms:.0f}ms"
+            f"area={area_ratio:.2%} masks={candidate_count} {latency_ms:.0f}ms"
         )
 
-        del masks, bgr, rgb, crop_rgb
+        del bgr, rgb, crop_rgb
         if device == "mps":
             torch.mps.empty_cache()
         elif device == "cuda":

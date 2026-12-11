@@ -377,13 +377,13 @@ def main():
     print(f"  AUROC                  : {auroc:.4f}")
     print(f"  Avg inference time     : {metrics['avg_ms_per_image']} ms/image")
     print(f"  Selected High-Recall Point      : thr={op98['threshold']:.4f} | "
-          f"Recall={op98['recall']:.2%} | Clean Referral={op98['clean_referral_rate']:.2%}")
+        f"Recall={op98['recall']:.2%} | Clean Referral={op98['clean_referral_rate']:.2%}")
     print(f"  Op @ Best F1           : thr={op_f1['threshold']:.4f} | "
-          f"Recall={op_f1['recall']:.2%} | Clean Referral={op_f1['clean_referral_rate']:.2%} | F1={op_f1['f1']:.4f}")
+        f"Recall={op_f1['recall']:.2%} | Clean Referral={op_f1['clean_referral_rate']:.2%} | F1={op_f1['f1']:.4f}")
     if args.cropped:
         held_out = metrics["held_out_operating_points"]["target_98_recall"]
         print(f"  Held-out @ selected threshold: Recall={held_out['recall']:.2%} | "
-              f"Clean Referral={held_out['clean_referral_rate']:.2%}")
+            f"Clean Referral={held_out['clean_referral_rate']:.2%}")
     print(f"  Artifacts              : {out_dir}")
 
 
