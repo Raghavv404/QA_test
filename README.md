@@ -26,9 +26,9 @@ Raw Image ─▶ [Stage 1: SAM2] ─▶ [Stage 2: PatchCore] ─▶ [Stage 3: Ol
 
 1. Create a Python 3.10+ virtual environment and install dependencies:
    ```bash
-   python -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
+   python -m venv vevn
+   source vevn/bin/activate
+   python -m pip install -r requirements.txt
    ```
 2. Download SAM2 checkpoints into `tools/sam2/checkpoints/` (e.g., `sam2.1_hiera_tiny.pt`) and place MVTec AD `metal_nut` / `screw` under `data/`.
 3. Ensure [Ollama](https://ollama.com) is running locally with `llava-phi3` and `moondream` pulled:
@@ -149,18 +149,31 @@ coverage above 95% confidence. Use `--per_class 0` for the full split. The
 confidence is self-reported and requires live evaluation before it can inform
 Phase 4 routing.
 
+The live `llava-phi3` baseline got 0 of 20 metal-nut labels and 0 of 12 screw
+labels correct across validation and held-out samples. It returned `unknown`
+on 26 of the 32 images. Its only prediction above 95% was incorrect.
+Use operator review for the demo. The reports are under `outputs/phase3`.
+The screw batch ran on CPU after the Metal runner failed to restart.
+
 ## Phase 4 inspection API and review dashboard
 
 Start Ollama with the configured model (`llava-phi3` by default). From the
-repository root, run the API and dashboard in separate terminals using the
-project virtual environment:
+repository root, activate the project virtual environment and launch the
+dashboard:
+
+```bash
+vevn/bin/python -m pip install 'streamlit>=1.40.0'
+vevn/bin/python -m streamlit run stage4_ui/dashboard.py --server.address 127.0.0.1
+```
+
+Choose a part type, upload an image, and select **Inspect image**. The result
+appears in the review queue, where you can compare the images and record a
+pass or fail decision.
+
+To test the conveyor API separately, run it in another terminal:
 
 ```bash
 python -m pipeline.api
-```
-
-```bash
-python -m streamlit run stage4_ui/dashboard.py --server.address 127.0.0.1
 ```
 
 Send a PNG or JPEG as the request body, with `metal_nut` or `screw` in the
@@ -179,8 +192,8 @@ a pass or fail decision. Inspection artifacts and the SQLite review history
 are saved under `outputs/phase4`. If you override `--root` for the API, give the
 dashboard the same value after `--`.
 
-Automatic decisions are off by default while Phase 3 confidence remains
-unverified. Starting the API with `--enable-auto` enables the POC routing rule:
+Dashboard uploads always go to review. Starting the API with `--enable-auto`
+enables the POC routing rule:
 a known prediction strictly above the configured confidence threshold passes
 for `good` and fails for a defect label. Equal or lower confidence, `unknown`,
 and inference errors go to review.

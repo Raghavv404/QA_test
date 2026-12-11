@@ -35,7 +35,7 @@ DESCRIPTIONS = {
 
 
 def classify(crop: Path, heatmap: Path, score: float, category: str, model: str,
-             url: str, timeout: int) -> dict:
+             url: str, timeout: int, *, num_gpu: int | None = None) -> dict:
     """Return a validated label and the model's self-reported confidence."""
     if not math.isfinite(score) or not 0 <= score <= 1:
         raise ValueError("PatchCore score must be between 0 and 1")
@@ -75,6 +75,8 @@ def classify(crop: Path, heatmap: Path, score: float, category: str, model: str,
         "options": {"temperature": 0, "num_predict": 128},
         "stream": False,
     }
+    if num_gpu is not None:
+        payload["options"]["num_gpu"] = num_gpu
     request = urllib.request.Request(url, json.dumps(payload).encode(),
                                      {"Content-Type": "application/json"})
     started = time.monotonic()
@@ -134,6 +136,7 @@ def main():
     parser.add_argument("--model", default="llava-phi3")
     parser.add_argument("--url", default="http://127.0.0.1:11434/api/generate")
     parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument("--num-gpu", type=int, help="Number of GPU layers; use 0 for CPU inference")
     parser.add_argument("--per_class", type=int, default=2,
                         help="Examples per class per split, or 0 for all available images")
     args = parser.parse_args()
@@ -153,7 +156,7 @@ def main():
                 heatmap = args.inputs / "heatmaps" / split / label / f"{crop.stem}.png"
                 try:
                     result = classify(crop, heatmap, float(row["score"]), args.category,
-                                      args.model, args.url, args.timeout)
+                                      args.model, args.url, args.timeout, num_gpu=args.num_gpu)
                 except urllib.error.HTTPError as exc:
                     parser.exit(1, f"Ollama rejected the request (HTTP {exc.code}): {exc.read().decode(errors='replace')}\n")
                 except (OSError, ValueError) as exc:

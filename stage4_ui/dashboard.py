@@ -38,7 +38,12 @@ def main():
                     engine, lock = inspection_engine(store.root)
                     with lock:
                         result = engine.inspect(image.getvalue(), category)
+                st.session_state["selected_inspection"] = result["id"]
                 st.success(f"Inspection {result['id'][:8]} added to the review queue.")
+            except ImportError as exc:
+                st.error(f"Could not load an inspection dependency: {exc}")
+                st.caption("From the repository root, launch the dashboard with the project Python.")
+                st.code("vevn/bin/python -m streamlit run stage4_ui/dashboard.py", language="bash")
             except (OSError, RuntimeError, ValueError) as exc:
                 st.error(f"Inspection could not be saved: {exc}")
 
@@ -46,27 +51,39 @@ def main():
     pending = {item["id"]: item for item in store.list()}
     st.subheader(f"Pending reviews ({len(pending)})")
     if pending:
+        if st.session_state.get("selected_inspection") not in pending:
+            st.session_state["selected_inspection"] = next(iter(pending))
         selected = st.selectbox(
             "Inspection", list(pending),
             format_func=lambda key: f"{pending[key]['category']} · {key[:8]}",
+            key="selected_inspection",
         )
         item = pending[selected]
-        st.write(item["reason"])
-        for column, name, caption in zip(
-            st.columns(3), ("original.png", "crop.png", "heatmap.png"),
-            ("Original", "SAM2 crop", "PatchCore heatmap"),
+        st.subheader("Inspection evidence")
+        original, sam2, patchcore = st.columns(3)
+        for column, title, filename in (
+            (original, "Original image", "original.png"),
+            (sam2, "SAM2 crop", "crop.png"),
+            (patchcore, "PatchCore heatmap", "heatmap.png"),
         ):
-            image = store.root / selected / name
+            column.markdown(f"**{title}**")
+            image = store.root / selected / filename
             if image.is_file():
-                column.image(str(image), caption=caption, use_container_width=True)
+                column.image(str(image), use_container_width=True)
             else:
-                column.caption(f"{caption} unavailable")
+                column.caption("Image unavailable")
         if item["anomaly_score"] is not None:
-            st.metric("PatchCore anomaly score", f"{item['anomaly_score']:.3f}")
-        if item["classification"]:
+            patchcore.metric("Anomaly score", f"{item['anomaly_score']:.4f}")
+
+        with st.expander("Ollama classifier output", expanded=False):
             classification = item["classification"]
-            st.write(f"Prediction **{classification['label']}** · "
-                     f"Confidence **{classification['confidence']:.1%}**")
+            if classification:
+                st.write(f"Prediction **{classification['label']}** · "
+                         f"Reported confidence **{classification['confidence']:.1%}**")
+            else:
+                st.caption("No classifier output for this inspection.")
+            st.caption(item["reason"])
+
         with st.form(f"review-{selected}"):
             decision = st.radio("Operator decision", ("pass", "fail"), index=None, horizontal=True)
             submitted = st.form_submit_button("Record decision")
