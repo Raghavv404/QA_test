@@ -134,6 +134,26 @@ def select_part_mask(
 
 
 
+def refine_nut_mask(mask: np.ndarray) -> dict | None:
+    """Recover a central nut from a background mask and discard detached debris."""
+    mask = mask.astype(bool)
+    border = np.concatenate((mask[0], mask[-1], mask[:, 0], mask[:, -1]))
+    inverted = border.mean() > 0.5
+    foreground = ~mask if inverted else mask
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(foreground.astype(np.uint8))
+    if count < 2:
+        return None
+    index = 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
+    x, y, width, height, area = map(int, stats[index])
+    h, w = mask.shape
+    suspect = (not 0.15 <= area / mask.size <= 0.85
+               or not x <= w / 2 <= x + width or not y <= h / 2 <= y + height
+               or min(width, height) < 0.45 * max(width, height)
+               or x == 0 or y == 0 or x + width == w or y + height == h)
+    return {"segmentation": labels == index, "bbox": [x, y, width, height],
+            "area": area, "inverted": bool(inverted), "suspect": suspect}
+
+
 class PartSegmenter:
     """Run SAM2 with the same mask selection and fallback policy across entry points."""
 
@@ -175,6 +195,8 @@ class PartSegmenter:
                     with torch.inference_mode():
                         masks = self.dense_generator.generate(rgb)
                     selected = select_part_mask(masks, rgb.shape)
+        if category == "metal_nut" and selected is not None:
+            selected = refine_nut_mask(selected["segmentation"])
         return selected, used_encoder_size, len(masks)
 
 

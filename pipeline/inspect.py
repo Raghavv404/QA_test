@@ -1,6 +1,7 @@
 """Inspect a raw image using SAM2, the category's PatchCore checkpoint, and Ollama."""
 
 import argparse
+import csv
 from io import BytesIO
 import json
 import logging
@@ -25,16 +26,41 @@ DEFAULT_ROOT = Path("outputs/phase4")
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
-def route(classification: dict | None, threshold: float, enable_auto: bool) -> tuple[str, str]:
+def decision_limits(directory: Path) -> tuple[float, float] | None:
+    """Require validation support for automated decisions on each category."""
+    try:
+        with (directory / "scores.csv").open(newline="") as file:
+            rows = [r for r in csv.DictReader(file) if r["split"] == "validation"]
+        clean = [float(r["score"]) for r in rows if r["is_defect"] == "0"]
+        defects = [float(r["score"]) for r in rows if r["is_defect"] == "1"]
+        if not clean or not defects or any(not 0 <= v <= 1 for v in clean + defects):
+            return None
+        return min(max(clean), min(defects)), max(max(clean), min(defects))
+    except (OSError, KeyError, ValueError, TypeError, csv.Error):
+        return None
+
+
+def route(classification: dict | None, threshold: float, enable_auto: bool,
+          score: float, limits: tuple[float, float] | None, suspect: bool = False) -> tuple[str, str]:
+    if suspect:
+        return "review", "Check part coverage in the crop"
     if classification is None:
         return "review", "Classifier unavailable"
     if classification["label"] == "unknown":
         return "review", "Defect type is uncertain"
+    if limits is None:
+        return "review", "Validation scores unavailable"
+    low, high = limits
+    good = classification["label"] == "good"
+    if low <= score <= high:
+        return "review", "PatchCore score is in the validation uncertainty range"
+    if good != (score < low):
+        return "review", "PatchCore and classifier disagree"
     if classification["confidence"] <= threshold:
         return "review", "Confidence did not exceed the threshold"
     if not enable_auto:
         return "review", "Automatic decisions are disabled"
-    return ("pass" if classification["label"] == "good" else "fail"), "Confidence exceeded the threshold"
+    return ("pass" if classification["label"] == "good" else "fail"), "PatchCore and high-confidence classifier agree"
 
 
 def decode_image(data: bytes) -> Image.Image:
@@ -78,11 +104,12 @@ class Inspector:
         image = read_image(crop_path, as_tensor=True).unsqueeze(0)
         batch = ImageBatch(image=model.pre_processor.transform(image).to(self.device))
         batch = model.predict_step(batch, 0)
+        distance = float(batch.pred_score.item())
         model.post_processor.post_process_batch(batch)
         score = float(batch.pred_score.item())
-        if not math.isfinite(score) or not torch.isfinite(batch.anomaly_map).all():
+        if not math.isfinite(distance) or not math.isfinite(score) or not torch.isfinite(batch.anomaly_map).all():
             raise RuntimeError("PatchCore returned non-finite predictions")
-        return score, batch.anomaly_map[0]
+        return score, batch.anomaly_map[0], distance
 
     def inspect(self, data: bytes, category: str) -> dict:
         if category not in LABELS:
@@ -112,31 +139,40 @@ class Inspector:
             selected, _, _ = self.segmenter.segment(rgb, category)
             if selected is None:
                 raise RuntimeError("SAM2 did not produce a part mask")
-            crop, _, _ = crop_and_normalize(
+            suspect = selected.get("suspect", False)
+            result["crop_suspect"] = suspect
+            result["mask_inverted"] = selected.get("inverted", False)
+            crop, box, _ = crop_and_normalize(
                 rgb, selected["segmentation"], target_size=stage1["target_size"],
                 pad_ratio=stage1["pad_ratio"],
             )
+            result["crop_box_xywh"] = box
             Image.fromarray(crop).save(folder / "crop.png")
             result["timing_ms"][stage] = round(1000 * (time.monotonic() - step), 1)
 
             stage = "anomaly detection"
             step = time.monotonic()
-            score, anomaly_map = self.score(folder / "crop.png", category)
+            score, anomaly_map, distance = self.score(folder / "crop.png", category)
             heatmap = normalized_heatmap(anomaly_map, crop.shape[1], crop.shape[0])
             heatmap = cv2.applyColorMap(np.rint(heatmap * 255).astype(np.uint8), cv2.COLORMAP_JET)
             Image.fromarray(cv2.cvtColor(heatmap, cv2.COLOR_BGR2RGB)).save(folder / "heatmap.png")
             result["anomaly_score"] = score
+            result["raw_distance"] = distance
+            limits = decision_limits(self.checkpoints / category)
+            result["decision_limits"] = limits
             result["timing_ms"][stage] = round(1000 * (time.monotonic() - step), 1)
 
             stage = "classification"
             step = time.monotonic()
+            crop_only = category in stage3.get("crop_only_categories", [])
+            result["classifier_input"] = "crop" if crop_only else "crop_and_heatmap"
             result["classification"] = classify(
                 folder / "crop.png", folder / "heatmap.png", score, category,
-                stage3["model"], stage3["ollama_url"], 180,
+                stage3["model"], stage3["ollama_url"], 180, crop_only=crop_only,
             )
             result["timing_ms"][stage] = round(1000 * (time.monotonic() - step), 1)
             result["decision"], result["reason"] = route(
-                result["classification"], self.threshold, self.enable_auto
+                result["classification"], self.threshold, self.enable_auto, score, limits, suspect
             )
         except (OSError, RuntimeError, ValueError) as exc:
             logging.warning("Inspection %s failed during %s: %s", inspection_id, stage, exc)

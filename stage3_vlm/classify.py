@@ -35,7 +35,7 @@ DESCRIPTIONS = {
 
 
 def classify(crop: Path, heatmap: Path, score: float, category: str, model: str,
-             url: str, timeout: int, *, num_gpu: int | None = None) -> dict:
+             url: str, timeout: int, *, num_gpu: int | None = None, crop_only: bool = False) -> dict:
     """Return a validated label and the model's self-reported confidence."""
     if not math.isfinite(score) or not 0 <= score <= 1:
         raise ValueError("PatchCore score must be between 0 and 1")
@@ -57,7 +57,7 @@ def classify(crop: Path, heatmap: Path, score: float, category: str, model: str,
         panel.paste(source, (0, 0))
         panel.paste(anomaly.convert("RGB"), (source.width, 0))
         buffer = BytesIO()
-        panel.save(buffer, format="PNG")
+        (source if crop_only else panel).save(buffer, format="PNG")
     choices = ", ".join(f"{label} ({DESCRIPTIONS[label]})" for label in labels)
     payload = {
         "model": model,
@@ -75,6 +75,14 @@ def classify(crop: Path, heatmap: Path, score: float, category: str, model: str,
         "options": {"temperature": 0, "num_predict": 128},
         "stream": False,
     }
+    if crop_only:
+        payload["prompt"] = (
+            f"Inspect this {category.replace('_', ' ')} for visible damage. "
+            f"Choose one label: {choices}. Check the outline, opening and surface. "
+            "A crack, break or distorted opening rules out good. Use unknown for "
+            "unlisted damage, incomplete views or uncertain evidence. Return JSON "
+            "with label and confidence between 0 and 1."
+        )
     if num_gpu is not None:
         payload["options"]["num_gpu"] = num_gpu
     request = urllib.request.Request(url, json.dumps(payload).encode(),
@@ -139,6 +147,7 @@ def main():
     parser.add_argument("--num-gpu", type=int, help="Number of GPU layers; use 0 for CPU inference")
     parser.add_argument("--per_class", type=int, default=2,
                         help="Examples per class per split, or 0 for all available images")
+    parser.add_argument("--crop-only", action="store_true")
     args = parser.parse_args()
     if args.per_class < 0 or args.timeout <= 0:
         parser.error("--per_class must be nonnegative and --timeout must be positive")
@@ -156,7 +165,7 @@ def main():
                 heatmap = args.inputs / "heatmaps" / split / label / f"{crop.stem}.png"
                 try:
                     result = classify(crop, heatmap, float(row["score"]), args.category,
-                                      args.model, args.url, args.timeout, num_gpu=args.num_gpu)
+                                      args.model, args.url, args.timeout, num_gpu=args.num_gpu, crop_only=args.crop_only)
                 except urllib.error.HTTPError as exc:
                     parser.exit(1, f"Ollama rejected the request (HTTP {exc.code}): {exc.read().decode(errors='replace')}\n")
                 except (OSError, ValueError) as exc:

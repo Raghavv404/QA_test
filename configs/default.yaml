@@ -23,6 +23,7 @@ stage2:
 stage3:
   ollama_url: http://127.0.0.1:11434/api/generate
   model: llava-phi3
+  crop_only_categories: [metal_nut]
   fallback_model: moondream
 
 stage4:

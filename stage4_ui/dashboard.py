@@ -75,6 +75,14 @@ def main():
         if item["anomaly_score"] is not None:
             patchcore.metric("Anomaly score", f"{item['anomaly_score']:.4f}")
 
+            patchcore.caption("Red marks the strongest response within this crop.")
+            if "raw_distance" in item:
+                patchcore.caption(f"Raw distance {item['raw_distance']:.3f}")
+        if item.get("crop_suspect"):
+            sam2.warning("Check that the whole part is visible.")
+        if item.get("mask_inverted"):
+            sam2.caption("Background mask inverted.")
+        st.write(item["reason"])
         with st.expander("Ollama classifier output", expanded=False):
             classification = item["classification"]
             if classification:
@@ -82,7 +90,7 @@ def main():
                          f"Reported confidence **{classification['confidence']:.1%}**")
             else:
                 st.caption("No classifier output for this inspection.")
-            st.caption(item["reason"])
+
 
         with st.form(f"review-{selected}"):
             decision = st.radio("Operator decision", ("pass", "fail"), index=None, horizontal=True)
