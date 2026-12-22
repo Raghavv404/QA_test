@@ -204,3 +204,54 @@ queue, run:
 ```bash
 python -m pipeline.inspect --category screw --image data/screw/test/thread_top/000.png
 ```
+
+## Size and shape checks (geometry)
+
+See [PLAN.md](PLAN.md) for current status, measured accuracy and next steps.
+
+PatchCore sees a crop resized to 256 × 256, so it cannot tell a long screw from a
+short one. `geometry/` measures the part on the full-resolution outline instead and
+checks each value against a tolerance spec.
+
+| Part | Main measurements |
+| --- | --- |
+| Screw | length under head, head height and width, shank diameter, thread pitch, straightness, bend angle |
+| Metal nut | across flats, across corners, hole count, hole diameter, hole offset |
+
+**Photos must be backlit**, with the whole part in view. A photo with glare, shadow or a
+cut-off part is refused, because its outline cannot be trusted.
+
+1. Calibrate: photograph a gauge of known length, then put the printed `mm_per_px` under
+   `geometry` in `configs/default.yaml`. Keep the camera and lens fixed afterwards.
+
+   ```bash
+   python -m geometry.measure --calibrate --image gauge.png --known-length-mm 25
+   ```
+
+2. Create a spec from a standard size (read the source notes in `geometry/standards.py` first):
+
+   ```bash
+   python -m geometry.standards bolt --size M8 --length 40 --out configs/geometry/screw.yaml
+   ```
+
+   For a non-standard part, learn the spec from good samples with `python -m geometry.tolerance fit`,
+   or write it by hand from the drawing, for example `length: {min: 24.5, max: 25.5}`.
+
+3. Check a part:
+
+   ```bash
+   python -m geometry.tolerance check --spec configs/geometry/screw.yaml --image part.png --mm-per-px 0.025 --uncertainty 0.04
+   ```
+
+When `configs/geometry/<category>.yaml` exists, `pipeline.inspect` applies it. Parts out of
+tolerance go to review, or fail with `--enable-auto`. Parts that cannot be measured, or lie within
+`uncertainty` of a limit, always go to review.
+
+Fit specs with the same outline method you inspect with. SAM2 may fill in a nut's hole.
+
+Run the tests and the simulated accuracy benchmark:
+
+```bash
+python -m pytest tests
+python -m benchmarks.run
+```

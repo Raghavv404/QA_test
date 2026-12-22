@@ -83,6 +83,22 @@ def main():
         if item.get("mask_inverted"):
             sam2.caption("Background mask inverted.")
         st.write(item["reason"])
+        geometry = item.get("geometry")
+        if geometry:
+            with st.expander("Size and shape", expanded=bool(geometry.get("violations") or geometry.get("borderline"))):
+                if geometry.get("error"):
+                    st.warning(f"Geometry check failed: {geometry['error']}")
+                for violation in geometry.get("violations", []):
+                    st.error(violation["message"])
+                for close in geometry.get("borderline", []):
+                    st.warning(close["message"])
+                if geometry.get("features"):
+                    if not geometry.get("spec"):
+                        st.caption("No tolerance spec for this part type; measurements only.")
+                    st.dataframe([{"Feature": name.replace("_", " "), "Value": value,
+                                   "Unit": geometry["unit"]}
+                                  for name, value in geometry["features"].items()],
+                                 hide_index=True)
         with st.expander("Ollama classifier output", expanded=False):
             classification = item["classification"]
             if classification:

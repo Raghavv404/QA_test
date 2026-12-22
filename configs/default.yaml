@@ -28,3 +28,14 @@ stage3:
 
 stage4:
   confidence_threshold: 0.95
+
+geometry:
+  # One spec per category, e.g. configs/geometry/screw.yaml (see geometry/tolerance.py).
+  # Categories without a spec file are measured but not checked.
+  spec_dir: configs/geometry
+  # Millimetres per pixel from a calibration photo; null reports pixels.
+  # A spec's unit and mm_per_px must match this setting.
+  mm_per_px: null
+  # Measuring uncertainty in the spec's unit. Parts this close to a limit go to a person.
+  # Set it from repeat measurements of a certified gauge on the real camera.
+  uncertainty: 0.0

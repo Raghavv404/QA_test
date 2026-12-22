@@ -16,6 +16,7 @@ from PIL import Image, ImageOps
 import torch
 import yaml
 
+from geometry.tolerance import geometry_decision, inspect_geometry, load_spec
 from pipeline.reviews import ReviewStore
 from stage1_seg.segment_and_crop import PartSegmenter, crop_and_normalize, get_device
 from stage2.train_and_eval import normalized_heatmap
@@ -41,9 +42,13 @@ def decision_limits(directory: Path) -> tuple[float, float] | None:
 
 
 def route(classification: dict | None, threshold: float, enable_auto: bool,
-          score: float, limits: tuple[float, float] | None, suspect: bool = False) -> tuple[str, str]:
+          score: float, limits: tuple[float, float] | None, suspect: bool = False,
+          geometry: dict | None = None) -> tuple[str, str]:
     if suspect:
         return "review", "Check part coverage in the crop"
+    stop = geometry_decision(geometry, enable_auto)
+    if stop is not None:
+        return stop
     if classification is None:
         return "review", "Classifier unavailable"
     if classification["label"] == "unknown":
@@ -84,9 +89,23 @@ class Inspector:
         self.threshold = float(self.config["stage4"]["confidence_threshold"])
         if not 0 <= self.threshold <= 1:
             raise ValueError("Confidence threshold must be in [0, 1]")
+        geometry = self.config.get("geometry", {})
+        self.mm_per_px = geometry.get("mm_per_px")
+        self.uncertainty = float(geometry.get("uncertainty", 0.0))
+        self.spec_dir = Path(geometry.get("spec_dir", "configs/geometry"))
         self.device = get_device()
         self.segmenter = None
         self.models = {}
+
+    def measure(self, mask: np.ndarray, category: str) -> dict:
+        """Measure size and shape on the full-resolution mask and check the category's spec."""
+        spec_path = self.spec_dir / f"{category}.yaml"
+        try:
+            spec = load_spec(spec_path) if spec_path.is_file() else None
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            return {"error": f"The spec could not be read: {exc}", "violations": [], "borderline": []}
+        geometry = inspect_geometry(mask, category, spec, self.mm_per_px, self.uncertainty)
+        return {**geometry, "spec": str(spec_path) if spec else None}
 
     @torch.inference_mode()
     def score(self, crop_path: Path, category: str):
@@ -147,6 +166,7 @@ class Inspector:
                 pad_ratio=stage1["pad_ratio"],
             )
             result["crop_box_xywh"] = box
+            result["geometry"] = self.measure(selected["segmentation"], category)
             Image.fromarray(crop).save(folder / "crop.png")
             result["timing_ms"][stage] = round(1000 * (time.monotonic() - step), 1)
 
@@ -172,11 +192,15 @@ class Inspector:
             )
             result["timing_ms"][stage] = round(1000 * (time.monotonic() - step), 1)
             result["decision"], result["reason"] = route(
-                result["classification"], self.threshold, self.enable_auto, score, limits, suspect
+                result["classification"], self.threshold, self.enable_auto, score, limits, suspect,
+                result["geometry"],
             )
         except (OSError, RuntimeError, ValueError) as exc:
             logging.warning("Inspection %s failed during %s: %s", inspection_id, stage, exc)
             result["reason"] = f"Inspection needs review after a {stage} error"
+            geometry = geometry_decision(result.get("geometry"), False)
+            if geometry is not None:
+                result["reason"] += f". {geometry[1]}"
             result["timing_ms"][stage] = round(1000 * (time.monotonic() - step), 1)
         result["timing_ms"]["total"] = round(1000 * (time.monotonic() - start), 1)
         self.store.add(result)
