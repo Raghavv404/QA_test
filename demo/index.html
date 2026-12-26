@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fastener check</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--ink:#17212b;--soft:#566472;--line:#d5dce2;--page:#eef1f4;--card:#fff;--blue:#0b5cad;
+--ok:#14743f;--okbg:#e2f3e8;--bad:#b3261e;--badbg:#fbe5e3;--warn:#855300;--warnbg:#fdf0d5}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #6aa7e8;outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;padding:12px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+nav button{border:0;background:none;padding:8px 14px;border-radius:8px;color:var(--soft);font-weight:600}
+nav button[aria-pressed=true]{background:#e4eef9;color:var(--blue)}
+main{max-width:1400px;margin:0 auto;padding:16px 24px 40px}
+.strip{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.strip button{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 14px}
+.strip button[aria-pressed=true]{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue);font-weight:600}
+.strip .done::after{content:" ✓";color:var(--soft)}
+form{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:end;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+form label{display:grid;gap:4px;font-size:14px;color:var(--soft)}
+form input,form select{border:1px solid #aab5bf;border-radius:8px;padding:8px 10px;background:#fff;color:var(--ink);font-size:16px}
+form input[type=number]{width:130px}
+form p{flex-basis:100%;margin:0;font-size:14px;color:var(--soft)}
+.work{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(340px,1fr);gap:16px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
+figure{margin:0;padding:10px}
+#photo{display:block;width:100%;height:min(58vh,560px);background:#e7eaed;border-radius:6px}
+figcaption{padding:8px 4px 0;font-size:14px;color:var(--soft)}
+#side{padding:18px}
+#verdict{border-radius:10px;padding:14px 16px;background:var(--page)}
+#verdict strong{display:block;font-size:26px;line-height:1.2}
+#verdict span{display:block;margin-top:4px}
+.pass{background:var(--okbg)!important;color:var(--ok)}
+.fail{background:var(--badbg)!important;color:var(--bad)}
+.review{background:var(--warnbg)!important;color:var(--warn)}
+table{font-size:15px;width:100%;border-collapse:collapse;margin-top:14px;font-variant-numeric:tabular-nums}
+th{font-size:13px;color:var(--soft);font-weight:600;text-align:left}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line)}
+th.n,td.n{text-align:right;white-space:nowrap}
+tr.bad td{color:var(--bad);font-weight:600}
+tr.close td{color:var(--warn);font-weight:600}
+#score{margin-top:16px}
+#bar{position:relative;height:16px;border-radius:8px;margin:26px 0 6px}
+#bar i{position:absolute;top:-7px;width:4px;height:30px;margin-left:-2px;background:var(--ink);border-radius:2px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--soft)}
+.ask{margin:14px 0 8px;font-weight:600}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pair button,.plain{border-radius:10px;border:1px solid #aab5bf;background:#fff;padding:12px;font-weight:600}
+.pair button[aria-pressed=true]{color:#fff;border-color:transparent}
+#accept[aria-pressed=true]{background:var(--ok)}
+#reject[aria-pressed=true]{background:var(--bad)}
+.note{font-size:14px;color:var(--soft);margin:12px 0 0}
+.note:empty{display:none}
+#log{margin-top:16px;padding:14px 18px}
+#log header{padding:0;border:0;justify-content:space-between}
+h2{font-size:17px;margin:0}
+.plain{padding:7px 14px}
+.scroll{overflow-x:auto}
+.error{color:var(--bad)!important}
+svg text{font-weight:600;paint-order:stroke;stroke:#fff;stroke-linejoin:round}
+@media(max-width:900px){.work{grid-template-columns:minmax(0,1fr)}main{padding:12px}header{padding:10px 12px}#photo{height:46vh}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Fastener check</h1>
+  <nav aria-label="Section">
+    <button data-tab="size" aria-pressed="true">Bolts and nuts</button>
+    <button data-tab="head" aria-pressed="false" hidden>Screw heads</button>
+    <button data-tab="own" aria-pressed="false">Your photo</button>
+  </nav>
+</header>
+<main>
+  <div class="strip" id="strip"></div>
+  <form id="own" hidden>
+    <label>Part<select id="kind"><option value="bolt">Hex bolt, side view</option><option value="nut">Hex nut, top view</option></select></label>
+    <label>Size<select id="size"></select></label>
+    <label id="lengthField">Length under head (mm)<input id="length" type="number" min="1" step="any" value="40"></label>
+    <label>Scale (mm per pixel)<input id="scale" type="number" min="0" step="any" placeholder="Not set"></label>
+    <label>Photo to check<input id="file" type="file" accept="image/jpeg,image/png"></label>
+    <p>Put the part on a bright, even light panel, camera straight above. To set the scale, first photograph a part whose overall length you know, then keep the camera at the same height.</p>
+    <label>Known overall length (mm)<input id="known" type="number" min="0" step="any"></label>
+    <label>Photo of the known part<input id="knownFile" type="file" accept="image/jpeg,image/png"></label>
+    <p id="formMessage" role="status" hidden></p>
+  </form>
+  <div class="work" id="work">
+    <figure class="card">
+      <svg id="photo" role="img" aria-label="Photo of the part with its measurements"></svg>
+      <figcaption id="caption"></figcaption>
+    </figure>
+    <section class="card" id="side">
+      <div id="verdict" role="status"><strong></strong><span></span></div>
+      <p class="ask">Your decision</p>
+      <div class="pair"><button id="accept" aria-pressed="false">Accept</button><button id="reject" aria-pressed="false">Reject</button></div>
+      <p class="note" id="after"></p>
+      <div id="score" hidden>
+        <div id="bar"><i></i></div>
+        <div class="ends"><span>Looks good</span><span>Not sure</span><span>Looks bad</span></div>
+      </div>
+      <table id="rows"><thead><tr><th>Check</th><th class="n">Measured</th><th class="n">Allowed</th><th>Result</th></tr></thead><tbody></tbody></table>
+      <p class="note" id="limits"></p>
+    </section>
+  </div>
+  <section class="card" id="log" hidden>
+    <header><h2 id="tally"></h2><button class="plain" id="save">Save as CSV</button></header>
+    <div class="scroll"><table><thead><tr><th>Time</th><th>Part</th><th>Software suggested</th><th>Person decided</th><th>Reason shown</th></tr></thead><tbody id="history"></tbody></table></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const NAMES = {shank_length:"Length", head_length:"Head height", head_diameter:"Head width",
+  shank_diameter:"Diameter", thread_pitch:"Thread pitch", bend_angle_deg:"Bend",
+  across_flats:"Across flats", hole_count:"Holes", hole_diameter:"Hole diameter", hole_offset:"Hole off centre"};
+const STATUS = {ok:"OK", bad:"Out", close:"Too close", unknown:"Not checked"};
+const verdict = result => result.decision === "review" ? (!result.measured ? "Can't measure this photo"
+    : result.rows.some(row => row.status === "unknown") ? "Scale not set" : result.surface ? "Not sure" : "Too close to call")
+  : result.surface ? (result.decision === "pass" ? "Looks good" : "Looks bad")
+  : result.decision === "pass" ? "Within limits" : "Outside limits";
+const COLOUR = {ok:"#0b5cad", bad:"#b3261e", close:"#855300", unknown:"#566472"};
+const NS = "http://www.w3.org/2000/svg";
+let setup, tab = "size", current = null, request = 0, ownCount = 0, ownUrl = null;
+const decisions = new Map();
+
+const number = (value, digits = 2) => value.toFixed(digits);
+const withUnit = row => row.value === null ? "Not found" : row.feature === "hole_count" ? number(row.value, 0)
+  : `${number(row.value, row.unit === "px" ? 0 : 2)}${row.unit === "°" ? "°" : row.unit ? " " + row.unit : ""}`;
+function allowed(row) {
+  const digits = row.feature === "hole_count" ? 0 : 2;
+  if (row.min == null) return "up to " + number(row.max, digits);
+  return row.min === row.max ? number(row.min, digits) : `${number(row.min, digits)} – ${number(row.max, digits)}`;
+}
+function reason(result) {
+  const rows = status => result.rows.filter(row => row.status === status).map(row => NAMES[row.feature].toLowerCase());
+  const sentence = list => { const text = list.join(", "); return text[0].toUpperCase() + text.slice(1); };
+  if (rows("bad").length) return `${sentence(rows("bad"))} outside the limit`;
+  if (rows("close").length) return `${sentence(rows("close"))} too close to the limit to call`;
+  if (result.rows.length && rows("unknown").length) return "Set the scale so pixels can be turned into millimetres";
+  return result.reason;
+}
+async function call(url, options) {
+  let response;
+  try { response = await fetch(url, options); }
+  catch { throw new Error("The demo program has stopped. Start it again and reload this page"); }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+function shape(parent, tag, attributes, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
+  parent.append(node);
+  return node;
+}
+
+function draw(result, url) {
+  const svg = $("photo"); svg.replaceChildren();
+  let [x, y, w, h] = result.view || [0, 0, result.width, result.height];
+  const drawn = [...result.outline.flat(), ...result.lines.filter(l => l.feature !== "bend_angle_deg").flatMap(l => l.points)];
+  if (drawn.length) {
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const [a, b] of drawn) { left = Math.min(left, a); right = Math.max(right, a); top = Math.min(top, b); bottom = Math.max(bottom, b); }
+    const margin = 0.2 * Math.max(right - left, bottom - top);
+    x = left - margin; y = top - margin; w = right - left + 2 * margin; h = bottom - top + 2 * margin;
+  }
+  svg.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+  shape(svg, "image", {href: url, x: 0, y: 0, width: result.width, height: result.height});
+  const box = svg.getBoundingClientRect(), unit = Math.max(w / box.width, h / box.height);
+  const rows = Object.fromEntries(result.rows.map(row => [row.feature, row]));
+  for (const ring of result.outline)
+    shape(svg, "polygon", {points: ring.join(" "), fill: "none", stroke: "#2b8be6", "stroke-width": 1.5 * unit});
+  for (const line of result.lines) {
+    const row = rows[line.feature], status = row ? row.status : "unknown", [a, b] = line.points;
+    const bend = line.feature === "bend_angle_deg";
+    if (bend && status !== "bad") continue;
+    if (line.feature === "shank_diameter" && rows.bend_angle_deg.status === "bad") continue; // leave the bend visible
+    const inside = line.feature === "shank_diameter"; // drawn on the dark part
+    const colour = COLOUR[status], stroke = inside && status === "ok" ? "#8cc4ff" : inside && status === "bad" ? "#ff8a80" : colour;
+    line.anchors.forEach((from, i) => shape(svg, "line", {x1: from[0], y1: from[1], x2: line.points[i][0], y2: line.points[i][1], stroke: colour, "stroke-width": unit, opacity: .55}));
+    shape(svg, "line", {x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: bend ? "#ffb300" : stroke, "stroke-width": (status === "bad" ? 3 : 2) * unit, ...(bend ? {"stroke-dasharray": `${8 * unit} ${5 * unit}`} : {})});
+    if (bend) {
+      shape(svg, "text", {x: b[0], y: b[1] + 60 * unit, "font-size": 16 * unit, "stroke-width": 5 * unit, fill: colour, "text-anchor": "end"}, `Bent ${withUnit(row)}`);
+      continue;
+    }
+    const angle = Math.atan2(b[1] - a[1], b[0] - a[0]), nx = -Math.sin(angle) * 6 * unit, ny = Math.cos(angle) * 6 * unit;
+    for (const end of [a, b]) shape(svg, "line", {x1: end[0] - nx, y1: end[1] - ny, x2: end[0] + nx, y2: end[1] + ny, stroke, "stroke-width": 2 * unit});
+    // Labels go on the side away from the part, except the one drawn across it.
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, upright = Math.abs(Math.sin(angle)) > .7;
+    const left = !inside && mx < x + w / 2, below = !inside && line.feature !== "hole_diameter" && my > y + h / 2;
+    shape(svg, "text", {x: mx + (upright ? (left ? -9 : 9) * unit : 0), y: my + (upright ? 5 : below ? 22 : -8) * unit,
+      "font-size": 16 * unit, "stroke-width": 5 * unit, fill: colour, "text-anchor": upright ? (left ? "end" : "start") : "middle"}, withUnit(row));
+  }
+}
+
+function show(part, result, url) {
+  current = {...part, result, url};
+  $("work").hidden = false;
+  $("verdict").className = result.decision;
+  $("verdict").querySelector("strong").textContent = verdict(result);
+  $("verdict").querySelector("span").textContent = reason(result);
+  const body = $("rows").querySelector("tbody"); body.replaceChildren();
+  $("rows").hidden = !result.rows.length;
+  for (const row of result.rows) {
+    const line = body.insertRow(); line.className = row.status;
+    line.insertCell().textContent = NAMES[row.feature];
+    for (const text of [withUnit(row), allowed(row)]) { const cell = line.insertCell(); cell.className = "n"; cell.textContent = text; }
+    line.insertCell().textContent = STATUS[row.status];
+  }
+  $("score").hidden = !result.surface;
+  if (result.surface) {
+    const [low, high] = result.band.map(v => 100 * v);
+    $("bar").style.background = `linear-gradient(90deg,#8fd0a8 0 ${low}%,#f3cf83 ${low}% ${high}%,#ec9c95 ${high}%)`;
+    $("bar").querySelector("i").style.left = `${100 * result.score}%`;
+  }
+  $("caption").textContent = result.surface ? "Real photo of an M2 screw head. The model never saw it in training. Photo: Prastio and Indrawan, CC BY 4.0."
+    : part.own ? `Your photo, checked against ${result.standard}.`
+    : `Simulated photo, ${result.measured ? `checked against ${result.standard}` : "taken in ordinary light instead of on a light panel"}.`;
+  $("limits").textContent = result.surface
+    ? "On 536 test photos of this one M2 screw it caught 98.6% of bad heads and flagged 7.0% of good ones. Other screws need their own photos."
+    : !result.uncertainty || !result.measured ? "" : part.own
+    ? `Anything within ${result.uncertainty} mm of a limit goes to a person. That margin is our estimate until this camera is tested with a certified gauge.`
+    : `Anything within ${result.uncertainty} mm of a limit goes to a person.`;
+  marks(); draw(result, url);
+}
+function marks() {
+  const made = current && decisions.get(current.id);
+  for (const choice of ["accept", "reject"]) $(choice).setAttribute("aria-pressed", made?.choice === choice);
+  $("after").textContent = made && current.result.label
+    ? `The dataset labels this screw ${current.result.label === "OK" ? "good" : "bad"}.` : "";
+  for (const button of $("strip").children) {
+    button.setAttribute("aria-pressed", button.dataset.id === current?.id);
+    button.classList.toggle("done", decisions.has(button.dataset.id));
+  }
+}
+function record() {
+  const list = [...decisions.values()];
+  $("log").hidden = !list.length;
+  const accepted = list.filter(d => d.choice === "accept").length;
+  $("tally").textContent = `${list.length} checked: ${accepted} accepted, ${list.length - accepted} rejected`;
+  $("history").replaceChildren();
+  for (const d of list.slice().reverse()) {
+    const row = $("history").insertRow();
+    for (const text of columns(d)) row.insertCell().textContent = text;
+  }
+}
+const columns = d => [d.time, d.title, d.verdict, d.choice === "accept" ? "Accepted" : "Rejected", d.reason];
+function decide(choice) {
+  if (!current) return;
+  decisions.delete(current.id);
+  decisions.set(current.id, {choice, title: current.title, verdict: verdict(current.result), reason: reason(current.result),
+    time: new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})});
+  marks(); record();
+}
+
+async function open(sample) {
+  const mine = ++request;
+  $("work").hidden = false; $("verdict").className = "";
+  $("verdict").querySelector("strong").textContent = "Checking…"; $("verdict").querySelector("span").textContent = sample.title;
+  current = null;
+  try {
+    const result = await call(`/api/sample/${sample.id}`);
+    if (mine === request) show(sample, result, `/photo/${sample.id}`);
+  } catch (error) { if (mine === request) problem(error.message); }
+}
+function problem(message) {
+  current = null; $("work").hidden = false; $("photo").replaceChildren(); $("rows").hidden = $("score").hidden = true;
+  $("caption").textContent = $("limits").textContent = $("after").textContent = "";
+  $("verdict").className = "review"; $("verdict").querySelector("strong").textContent = "Could not check this";
+  $("verdict").querySelector("span").textContent = message; marks();
+}
+function choose(next) {
+  tab = next; request++; current = null;
+  for (const button of document.querySelectorAll("nav button")) button.setAttribute("aria-pressed", button.dataset.tab === tab);
+  $("own").hidden = tab !== "own"; $("strip").hidden = tab === "own"; $("strip").replaceChildren();
+  if (tab === "own") { $("work").hidden = true; if ($("file").files.length) check(); return; }
+  const list = setup.samples.filter(s => (s.kind === "head") === (tab === "head"));
+  for (const sample of list) {
+    const button = document.createElement("button");
+    button.textContent = sample.title; button.dataset.id = sample.id; button.onclick = () => open(sample);
+    $("strip").append(button);
+  }
+  open(list[0]);
+}
+function say(text, bad = false) { const p = $("formMessage"); p.hidden = !text; p.textContent = text; p.className = bad ? "error" : ""; }
+
+async function check(isNew = false) {
+  const file = $("file").files[0];
+  if (!file) return;
+  if (isNew) ownCount++;
+  const mine = ++request, kind = $("kind").value;
+  const query = new URLSearchParams({kind, size: $("size").value, length: $("length").value, scale: $("scale").value});
+  say("Checking…");
+  try {
+    const result = await call(`/api/measure?${query}`, {method: "POST", body: file});
+    if (mine !== request) return;
+    say("");
+    if (ownUrl) URL.revokeObjectURL(ownUrl);
+    ownUrl = URL.createObjectURL(file);
+    show({id: `own-${ownCount}`, title: `Your photo ${ownCount} (${result.standard})`, own: true}, result, ownUrl);
+    if (decisions.delete(`own-${ownCount}`)) { record(); marks(); } // settings changed: decide again
+  } catch (error) { if (mine === request) { $("work").hidden = true; current = null; say(error.message, true); } }
+}
+async function setScale() {
+  const file = $("knownFile").files[0];
+  if (!file || !$("known").value) return;
+  try {
+    const {scale} = await call(`/api/scale?known_length=${encodeURIComponent($("known").value)}`, {method: "POST", body: file});
+    $("scale").value = scale;
+    await check();
+    say(`Scale set: ${scale} mm per pixel. Keep the camera at the same height.`);
+  } catch (error) { say(error.message, true); }
+}
+function save() {
+  // A leading apostrophe stops a spreadsheet from running text as a formula.
+  const cell = text => `"${String(text).replace(/^[=+\-@]/, "'$&").replaceAll('"', '""')}"`;
+  const lines = [["Time", "Part", "Software suggested", "Person decided", "Reason shown"], ...[...decisions.values()].map(columns)];
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob(["\ufeff" + lines.map(l => l.map(cell).join(",")).join("\r\n")], {type: "text/csv"}));
+  link.download = "fastener-check.csv"; link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+document.querySelectorAll("nav button").forEach(button => button.onclick = () => choose(button.dataset.tab));
+$("accept").onclick = () => decide("accept"); $("reject").onclick = () => decide("reject"); $("save").onclick = save;
+$("own").onsubmit = event => event.preventDefault();
+$("file").onchange = () => check(true);
+for (const id of ["kind", "size", "length", "scale"]) $(id).onchange = () => { $("lengthField").hidden = $("kind").value === "nut"; check(); };
+for (const id of ["known", "knownFile"]) $(id).onchange = setScale;
+addEventListener("resize", () => current && draw(current.result, current.url));
+call("/api/setup").then(data => {
+  setup = data;
+  for (const size of data.sizes) $("size").add(new Option(size, size, size === "M8", size === "M8"));
+  document.querySelector("[data-tab=head]").hidden = !data.heads;
+  choose("size");
+}).catch(error => problem(error.message));
+</script>
+</body>
+</html>

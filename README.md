@@ -16,6 +16,7 @@ Raw image ─▶ [SAM2 outline] ─▶ [Size and shape limits] ─▶ [PatchCore
 ├── geometry/                     # Size and shape measurement, ISO sizes, tolerances
 ├── surface/                      # Good/bad surface-defect model trained on labelled photos
 ├── benchmarks/                   # Simulated size benchmark
+├── demo/                         # Offline demo screen for factory visits
 ├── tests/
 ├── stage4_ui/                    # Stage 4: Streamlit HITL dashboard
 ├── pipeline/                     # End-to-end pipeline orchestration (Phase 4)
@@ -151,6 +152,24 @@ queue, run:
 ```bash
 python -m pipeline.inspect --category screw --image data/screw/test/thread_top/000.png
 ```
+
+## Demo screen for factory visits (demo)
+
+```bash
+python -m demo.server
+```
+
+Then open http://127.0.0.1:8090. It works without internet and needs only `numpy`,
+`opencv-python` and `pyyaml`, not SAM2 or Streamlit.
+
+- **Bolts and nuts:** ten simulated photos run through the real size checks.
+- **Screw heads:** six real M2 photos run through the surface model. This tab appears only on a
+  computer that has the photos and the trained model (next section). Both are too big for git.
+- **Your photo:** check a JPEG or PNG of a bolt or nut taken on a light panel. Set the scale first
+  from a photo of a part of known length, with the camera at the same height.
+
+The software only suggests; a person accepts or rejects, and the list can be saved as CSV.
+Nothing is uploaded, and decisions are lost when the tab closes unless saved.
 
 ## Surface-defect model (surface)
 

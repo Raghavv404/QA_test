@@ -115,6 +115,10 @@ and reads about 0.2 mm short, against a tolerance of ±0.35 mm.
 **Gate:** camera and micrometer agree within 0.05 mm on all 30 bolts.
 
 ### 3. One factory, for free
+- [x] Demo screen for the visits: `python -m demo.server`. Its bolts and nuts are simulated, and it
+      has not yet been tried on a real photo of a bolt on a light panel
+- [ ] Try it on real bolts before the first visit. With our cautious 0.1 mm margin, an M8 diameter
+      (allowed band 0.21 mm) will nearly always go to a person until the gauge test in step 2
 - [ ] Visit 10 makers. Ask how they check parts, what a customer return costs, and which defects come back
 - [ ] Get one to lend 200 good and 50 rejected parts, with written permission to use the photos
 - [ ] Run beside their own inspector without changing their decision
