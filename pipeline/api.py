@@ -8,7 +8,7 @@ import socket
 from urllib.parse import parse_qs, urlsplit
 
 from pipeline.inspect import Inspector, MAX_IMAGE_BYTES, add_options
-from stage3_vlm.classify import LABELS
+from pipeline.routing import CATEGORIES
 
 
 class InspectionHandler(BaseHTTPRequestHandler):
@@ -30,8 +30,8 @@ class InspectionHandler(BaseHTTPRequestHandler):
             self.respond(404, {"error": "Unknown endpoint"})
             return
         categories = parse_qs(target.query).get("category", [])
-        if len(categories) != 1 or categories[0] not in LABELS:
-            self.respond(400, {"error": f"Specify one category from {', '.join(LABELS)}"})
+        if len(categories) != 1 or categories[0] not in CATEGORIES:
+            self.respond(400, {"error": f"Specify one category from {', '.join(CATEGORIES)}"})
             return
         if self.headers.get_content_type() not in {"image/png", "image/jpeg"}:
             self.respond(415, {"error": "Send raw PNG or JPEG bytes"})

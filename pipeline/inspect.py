@@ -1,4 +1,4 @@
-"""Inspect a raw image using SAM2, the category's PatchCore checkpoint, and Ollama."""
+"""Inspect a raw image using SAM2, the category's PatchCore checkpoint, and size limits."""
 
 import argparse
 import csv
@@ -18,9 +18,9 @@ import yaml
 
 from geometry.tolerance import geometry_decision, inspect_geometry, load_spec
 from pipeline.reviews import ReviewStore
+from pipeline.routing import CATEGORIES, route
 from stage1_seg.segment_and_crop import PartSegmenter, crop_and_normalize, get_device
 from stage2.train_and_eval import normalized_heatmap
-from stage3_vlm.classify import LABELS, classify
 
 
 DEFAULT_ROOT = Path("outputs/phase4")
@@ -41,33 +41,6 @@ def decision_limits(directory: Path) -> tuple[float, float] | None:
         return None
 
 
-def route(classification: dict | None, threshold: float, enable_auto: bool,
-          score: float, limits: tuple[float, float] | None, suspect: bool = False,
-          geometry: dict | None = None) -> tuple[str, str]:
-    if suspect:
-        return "review", "Check part coverage in the crop"
-    stop = geometry_decision(geometry, enable_auto)
-    if stop is not None:
-        return stop
-    if classification is None:
-        return "review", "Classifier unavailable"
-    if classification["label"] == "unknown":
-        return "review", "Defect type is uncertain"
-    if limits is None:
-        return "review", "Validation scores unavailable"
-    low, high = limits
-    good = classification["label"] == "good"
-    if low <= score <= high:
-        return "review", "PatchCore score is in the validation uncertainty range"
-    if good != (score < low):
-        return "review", "PatchCore and classifier disagree"
-    if classification["confidence"] <= threshold:
-        return "review", "Confidence did not exceed the threshold"
-    if not enable_auto:
-        return "review", "Automatic decisions are disabled"
-    return ("pass" if classification["label"] == "good" else "fail"), "PatchCore and high-confidence classifier agree"
-
-
 def decode_image(data: bytes) -> Image.Image:
     if not 0 < len(data) <= MAX_IMAGE_BYTES:
         raise ValueError("Image must be between 1 byte and 10 MiB")
@@ -86,9 +59,6 @@ class Inspector:
         self.store = ReviewStore(root)
         self.checkpoints = checkpoints
         self.enable_auto = enable_auto
-        self.threshold = float(self.config["stage4"]["confidence_threshold"])
-        if not 0 <= self.threshold <= 1:
-            raise ValueError("Confidence threshold must be in [0, 1]")
         geometry = self.config.get("geometry", {})
         self.mm_per_px = geometry.get("mm_per_px")
         self.uncertainty = float(geometry.get("uncertainty", 0.0))
@@ -131,8 +101,8 @@ class Inspector:
         return score, batch.anomaly_map[0], distance
 
     def inspect(self, data: bytes, category: str) -> dict:
-        if category not in LABELS:
-            raise ValueError(f"Category must be one of {', '.join(LABELS)}")
+        if category not in CATEGORIES:
+            raise ValueError(f"Category must be one of {', '.join(CATEGORIES)}")
         original = decode_image(data)
         start = time.monotonic()
         inspection_id = uuid4().hex
@@ -140,11 +110,9 @@ class Inspector:
         folder.mkdir()
         original.save(folder / "original.png")
         result = {"id": inspection_id, "category": category, "decision": "review",
-                  "classification": None, "anomaly_score": None, "timing_ms": {},
-                  "confidence_threshold": self.threshold}
+                  "anomaly_score": None, "timing_ms": {}}
         paths = self.config["paths"]
         stage1 = self.config["stage1"]
-        stage3 = self.config["stage3"]
         stage = "segmentation"
         try:
             step = time.monotonic()
@@ -182,18 +150,8 @@ class Inspector:
             result["decision_limits"] = limits
             result["timing_ms"][stage] = round(1000 * (time.monotonic() - step), 1)
 
-            stage = "classification"
-            step = time.monotonic()
-            crop_only = category in stage3.get("crop_only_categories", [])
-            result["classifier_input"] = "crop" if crop_only else "crop_and_heatmap"
-            result["classification"] = classify(
-                folder / "crop.png", folder / "heatmap.png", score, category,
-                stage3["model"], stage3["ollama_url"], 180, crop_only=crop_only,
-            )
-            result["timing_ms"][stage] = round(1000 * (time.monotonic() - step), 1)
             result["decision"], result["reason"] = route(
-                result["classification"], self.threshold, self.enable_auto, score, limits, suspect,
-                result["geometry"],
+                score, limits, self.enable_auto, suspect, result["geometry"]
             )
         except (OSError, RuntimeError, ValueError) as exc:
             logging.warning("Inspection %s failed during %s: %s", inspection_id, stage, exc)
@@ -211,13 +169,13 @@ def add_options(parser: argparse.ArgumentParser):
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--config", type=Path, default=Path("configs/default.yaml"))
     parser.add_argument("--checkpoints", type=Path, default=Path("outputs/phase2_cropped"))
-    parser.add_argument("--enable-auto", action="store_true", help="Enable confidence-based auto decisions")
+    parser.add_argument("--enable-auto", action="store_true", help="Let clear results pass or fail without a person")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_options(parser)
-    parser.add_argument("--category", choices=LABELS, required=True)
+    parser.add_argument("--category", choices=CATEGORIES, required=True)
     parser.add_argument("--image", type=Path, required=True)
     args = parser.parse_args()
     inspector = Inspector(args.root, args.config, args.checkpoints, args.enable_auto)

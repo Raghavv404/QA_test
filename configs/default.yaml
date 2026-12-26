@@ -20,15 +20,6 @@ stage2:
   coreset_sampling_ratio: 0.01
   anomaly_threshold: 0.50
 
-stage3:
-  ollama_url: http://127.0.0.1:11434/api/generate
-  model: llava-phi3
-  crop_only_categories: [metal_nut]
-  fallback_model: moondream
-
-stage4:
-  confidence_threshold: 0.95
-
 geometry:
   # One spec per category, e.g. configs/geometry/screw.yaml (see geometry/tolerance.py).
   # Categories without a spec file are measured but not checked.

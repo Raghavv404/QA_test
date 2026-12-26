@@ -99,15 +99,6 @@ def main():
                                    "Unit": geometry["unit"]}
                                   for name, value in geometry["features"].items()],
                                  hide_index=True)
-        with st.expander("Ollama classifier output", expanded=False):
-            classification = item["classification"]
-            if classification:
-                st.write(f"Prediction **{classification['label']}** · "
-                         f"Reported confidence **{classification['confidence']:.1%}**")
-            else:
-                st.caption("No classifier output for this inspection.")
-
-
         with st.form(f"review-{selected}"):
             decision = st.radio("Operator decision", ("pass", "fail"), index=None, horizontal=True)
             submitted = st.form_submit_button("Record decision")

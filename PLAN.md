@@ -1,6 +1,6 @@
 # Plan: fastener inspection for IMT Faridabad manufacturers
 
-Last updated 22 December 2026.
+Last updated 26 December 2026.
 
 **Goal:** a bench station that measures a screw, bolt or nut from a photo, says pass or fail
 with the measured value, and sends anything uncertain to a person.
@@ -12,9 +12,10 @@ with the measured value, and sends anything uncertain to a person.
 | Size (length, head, shank, pitch) | Works in simulation | Table below. No real calibrated camera yet |
 | Bent shank | Works in simulation | 80 of 80 bolts bent 1.5° or 3° caught |
 | Nut width, hole size, off-centre hole | Works in simulation | Unit tests only |
-| Cracks, scratches, dents | **Not working** | Needs the M2 photos, then real parts |
+| Bad screw heads (M2 photos) | First model trained, **just misses its gate** | 96.4% caught, 3.1% of good flagged, on real photos |
+| Cracks, scratches, dents by name | **Not working** | The M2 photos only say good or bad |
 | Heatmap (PatchCore) | Prototype only | Flagged 6 of 21 good MVTec screws; the data cannot be used commercially |
-| Defect naming (llava-phi3) | **Does not work** | 0 of 32 correct. To be removed |
+| Defect naming (llava-phi3) | Removed 26 December | 0 of 32 correct |
 
 ### Measured on simulated bolts
 
@@ -31,6 +32,28 @@ out, had the wrong pitch, or were bent.
 
 **These are simulated images. Do not quote them to a customer as product accuracy.** They show
 that the software is not the limit. Lens distortion, dirt, plating and tilt are not included.
+
+### Measured on real photos: M2 screw heads
+
+Trained on 1,600 photos, limits set on 400 others, scored once on the 536 test photos.
+
+| Test photos | Passed | To a person | Failed |
+| --- | --- | --- | --- |
+| 279 bad | **10** | 12 | 257 |
+| 257 good | 249 | 6 | 2 |
+
+Caught (failed or sent to a person): 96.4%, likely range 93.5 to 98.0%. Target was 98%.
+
+What to know before quoting this:
+- **It is one tiny screw type on one camera.** It says nothing yet about M8 bolts.
+- **Brightness does much of the work.** Many bad heads are simply darker. A rule using only average
+  brightness catches 95.0% and flags 4.7% of good ones. The network is better, but not by much.
+- **The background gives hints.** With the head hidden, a model still scored 0.78 (0.5 is chance),
+  so good and bad photos were probably taken in different conditions. The final model has the
+  background blacked out. That also hides loose chips lying beside the head.
+- **An earlier trial was also scored on the test photos** before the final version was chosen. The
+  choice itself used only held-out training photos.
+- Most of the 10 misses look normal to the eye, so some labels may depend on things not visible here.
 
 ## Decisions
 
@@ -50,7 +73,7 @@ that the software is not the limit. Lens distortion, dirt, plating and tilt are 
 
 | Dataset | Use | Licence | State |
 | --- | --- | --- | --- |
-| [M2 screw defects](https://data.mendeley.com/datasets/2y6mcsyrpy/2), 5,536 OK/NG photos | First surface-defect model | CC BY 4.0, credit needed | **Needs a manual browser download** |
+| [M2 screw defects](https://data.mendeley.com/datasets/2y6mcsyrpy/2), 5,536 OK/NG photos | First surface-defect model | CC BY 4.0, credit needed | Heads done. `BODY.rar` (threads, 2.9 GB) not downloaded |
 | [SDNET 2025 bolts and nuts](https://data.mendeley.com/datasets/cxnj6cp4rb/1), 826 photos | Low priority: installed bolts on structures | CC BY 4.0 | Not downloaded |
 | Our own parts from one factory | Everything that matters | Ours, by written agreement | **Biggest gap** |
 | MVTec AD | None | Non-commercial | Remove from the product |
@@ -63,11 +86,13 @@ cannot prove crack detection on an M8 bolt.
 Each step has a gate. Do not start the next until it passes.
 
 ### 1. Surface defects on real photos
-- [ ] Download `HEAD.rar` and `BODY.rar` (4 GB; needs about 8 GB free to unpack) into `data/m2_screw/raw/`
-- [ ] Train an OK/NG model on the Train folders only, then score the Test folders once
-- [ ] Remove the llava-phi3 stage
+- [x] Download `HEAD.rar`, train on the Train folders, score the Test folders
+- [x] Remove the llava-phi3 stage
+- [ ] Improve the head model using Train photos only: compare several random starts, average them
+- [ ] Download `BODY.rar` and train on threads (needs about 8 GB free)
 
 **Gate:** at least 98% of NG caught with under 5% of OK flagged, on the Test folders.
+Heads: flagged 3.1% (met), caught 96.4% (**not met**).
 
 ### 2. Prove size on a real camera
 - [ ] Borrow or buy: camera giving 0.025 mm per pixel or better (60 mm view needs 2,400 pixels),

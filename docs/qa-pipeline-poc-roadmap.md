@@ -1,5 +1,7 @@
 # QA Pipeline POC — Project Roadmap
 
+> **Original POC roadmap, kept for history.** Stage 3 (VLM) was removed on 26 December 2026 after scoring 0 of 32. Current plan: [PLAN.md](../PLAN.md).
+
 ### Automated Hardware Inspection with SAM2 + Anomalib + VLM + HITL Dashboard
 
 **Goal:** Prove technical viability of a software-only, four-stage QA pipeline on public datasets (MVTec AD / Screws) before pitching to plant leadership.

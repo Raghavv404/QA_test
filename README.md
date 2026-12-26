@@ -1,10 +1,9 @@
 # Automated Hardware QA Inspection Pipeline (POC)
 
-Four-stage software-only quality assurance pipeline for industrial hardware parts (benchmarked on MVTec AD `metal_nut` and `screw`):
+Software-only quality checks for screws, bolts and nuts, with a person deciding unclear cases:
 
 ```text
-Raw Image ─▶ [Stage 1: SAM2] ─▶ [Stage 2: PatchCore] ─▶ [Stage 3: Ollama VLM] ─▶ [Stage 4: Router + HITL UI]
-             Crop & isolate     Anomaly score/heatmap    Defect label + conf     >95% Auto / <95% Human Queue
+Raw image ─▶ [SAM2 outline] ─▶ [Size and shape limits] ─▶ [PatchCore surface score] ─▶ [Router + review UI]
 ```
 
 ## Project Structure
@@ -14,7 +13,10 @@ Raw Image ─▶ [Stage 1: SAM2] ─▶ [Stage 2: PatchCore] ─▶ [Stage 3: Ol
 ├── docs/qa-pipeline-poc-roadmap.md
 ├── stage1_seg/                   # Stage 1: SAM2 zero-shot segmentation & cropping
 ├── stage2/                       # Stage 2: Anomalib PatchCore anomaly detection
-├── stage3_vlm/                   # Stage 3: Ollama VLM defect classification
+├── geometry/                     # Size and shape measurement, ISO sizes, tolerances
+├── surface/                      # Good/bad surface-defect model trained on labelled photos
+├── benchmarks/                   # Simulated size benchmark
+├── tests/
 ├── stage4_ui/                    # Stage 4: Streamlit HITL dashboard
 ├── pipeline/                     # End-to-end pipeline orchestration (Phase 4)
 ├── data/                         # (gitignored) MVTec AD datasets
@@ -31,11 +33,6 @@ Raw Image ─▶ [Stage 1: SAM2] ─▶ [Stage 2: PatchCore] ─▶ [Stage 3: Ol
    python -m pip install -r requirements.txt
    ```
 2. Download SAM2 checkpoints into `tools/sam2/checkpoints/` (e.g., `sam2.1_hiera_tiny.pt`) and place MVTec AD `metal_nut` / `screw` under `data/`.
-3. Ensure [Ollama](https://ollama.com) is running locally with `llava-phi3` and `moondream` pulled:
-   ```bash
-   ollama pull llava-phi3
-   ollama pull moondream
-   ```
 
 ## Running the Stages
 
@@ -52,12 +49,6 @@ Raw Image ─▶ [Stage 1: SAM2] ─▶ [Stage 2: PatchCore] ─▶ [Stage 3: Ol
   python stage2/train_and_eval.py \
     --data_root ./data --category metal_nut \
     --output_dir ./outputs/stage2/phase2_patchcore
-  ```
-- **Stage 3 (VLM Smoke Test):**
-  ```bash
-  python stage3_vlm/vlm_smoke_test.py \
-    --image ./data/metal_nut/test/scratch/000.png \
-    --models moondream llava-phi3
   ```
 - **Stage 4 (Streamlit UI):**
   ```bash
@@ -114,52 +105,9 @@ metal nut, `metal_nut/test/bent/007.png`, lost part of a visible bent tab during
 segmentation. The thresholds above were applied to the held-out crops as selected
 on validation.
 
-## Phase 3 defect classification
-
-Export plain heatmaps and scores from the saved Phase 2 checkpoints:
-
-```bash
-export MPLBACKEND=Agg
-for category in metal_nut screw; do
-  checkpoint="outputs/phase2_cropped/$category/Patchcore/$category/v0/weights/lightning/model.ckpt"
-  python stage2/train_and_eval.py --cropped \
-    --data_root outputs/phase2_cropped/crops_512 --category "$category" \
-    --checkpoint "$checkpoint" --save_heatmaps \
-    --output_dir "outputs/phase3_inputs/$category"
-done
-```
-
-With Ollama running and the model available locally, run the labeled evaluation:
-
-```bash
-for model in llava-phi3 moondream; do
-  for category in metal_nut screw; do
-    python -m stage3_vlm.classify --model "$model" --category "$category" \
-      --inputs "outputs/phase3_inputs/$category" \
-      --output "outputs/phase3/$category-$model.json" --per_class 2
-  done
-done
-```
-
-The prompt receives a side-by-side crop and heatmap, the part category, and the
-PatchCore score. Ollama returns a JSON label and confidence. Ground-truth labels
-are used for evaluation after prediction. The report includes separate validation
-and held-out confusion matrices, accuracy by confidence bin, and accuracy and
-coverage above 95% confidence. Use `--per_class 0` for the full split. The
-confidence is self-reported and requires live evaluation before it can inform
-Phase 4 routing.
-
-The live `llava-phi3` baseline got 0 of 20 metal-nut labels and 0 of 12 screw
-labels correct across validation and held-out samples. It returned `unknown`
-on 26 of the 32 images. Its only prediction above 95% was incorrect.
-Use operator review for the demo. The reports are under `outputs/phase3`.
-The screw batch ran on CPU after the Metal runner failed to restart.
-
 ## Phase 4 inspection API and review dashboard
 
-Start Ollama with the configured model (`llava-phi3` by default). From the
-repository root, activate the project virtual environment and launch the
-dashboard:
+From the repository root, launch the dashboard:
 
 ```bash
 vevn/bin/python -m pip install 'streamlit>=1.40.0'
@@ -185,18 +133,17 @@ curl --fail-with-body 'http://127.0.0.1:8080/inspect?category=metal_nut' \
   --data-binary @data/metal_nut/test/bent/000.png
 ```
 
-The response contains the inspection ID, PatchCore score, VLM label and
-confidence when available, routing reason, and timings. Refresh the dashboard
+The response contains the inspection ID, measurements, PatchCore score,
+routing reason, and timings. Refresh the dashboard
 to view the queued inspection, compare the original, crop, and heatmap, and save
 a pass or fail decision. Inspection artifacts and the SQLite review history
 are saved under `outputs/phase4`. If you override `--root` for the API, give the
 dashboard the same value after `--`.
 
 Dashboard uploads always go to review. Starting the API with `--enable-auto`
-enables the POC routing rule:
-a known prediction strictly above the configured confidence threshold passes
-for `good` and fails for a defect label. Equal or lower confidence, `unknown`,
-and inference errors go to review.
+lets clear results through: a part passes only when its size was checked against a
+spec and its surface score is clearly normal, and fails when either is clearly
+wrong. Everything else, including errors, goes to review.
 
 To inspect one image directly from the terminal and populate the same dashboard
 queue, run:
@@ -204,6 +151,23 @@ queue, run:
 ```bash
 python -m pipeline.inspect --category screw --image data/screw/test/thread_top/000.png
 ```
+
+## Surface-defect model (surface)
+
+Trains on labelled close-ups of one part under one fixed camera. A model does not
+carry over to another part, camera or lighting. Results are in [PLAN.md](PLAN.md).
+
+Data: [M2 screw defect detection dataset](https://data.mendeley.com/datasets/2y6mcsyrpy/2),
+Rizki Putra Prastio and Rodik Wahyu Indrawan, 2026, CC BY 4.0, doi 10.17632/2y6mcsyrpy.2.
+Download `HEAD.rar` in a browser and unpack it into `data/m2_screw/images/`.
+
+```bash
+python -m surface.train --data data/m2_screw/images/HEAD --crop 252 302 96 96 --keep-radius 68 --epochs 8 --out outputs/surface/m2_head
+python -m surface.model --model outputs/surface/m2_head/model.pt --image photo.png
+```
+
+It is not connected to `pipeline.inspect`, because these photos are M2 screw heads
+and the pipeline inspects other parts.
 
 ## Size and shape checks (geometry)
 
