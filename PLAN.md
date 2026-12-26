@@ -12,7 +12,7 @@ with the measured value, and sends anything uncertain to a person.
 | Size (length, head, shank, pitch) | Works in simulation | Table below. No real calibrated camera yet |
 | Bent shank | Works in simulation | 80 of 80 bolts bent 1.5° or 3° caught |
 | Nut width, hole size, off-centre hole | Works in simulation | Unit tests only |
-| Bad screw heads (M2 photos) | First model trained, **just misses its gate** | 96.4% caught, 3.1% of good flagged, on real photos |
+| Bad screw heads (M2 photos) | Trained, **meets one of two targets** | 98.6% caught, 7.0% of good flagged, on real photos |
 | Cracks, scratches, dents by name | **Not working** | The M2 photos only say good or bad |
 | Heatmap (PatchCore) | Prototype only | Flagged 6 of 21 good MVTec screws; the data cannot be used commercially |
 | Defect naming (llava-phi3) | Removed 26 December | 0 of 32 correct |
@@ -35,25 +35,33 @@ that the software is not the limit. Lens distortion, dirt, plating and tilt are 
 
 ### Measured on real photos: M2 screw heads
 
-Trained on 1,600 photos, limits set on 400 others, scored once on the 536 test photos.
+Five networks, each trained on 1,600 of the 2,000 Train photos and averaged. Limits come from
+scoring every Train photo with the one network that had not seen it.
 
-| Test photos | Passed | To a person | Failed |
+| 536 test photos | Passed | To a person | Failed |
 | --- | --- | --- | --- |
-| 279 bad | **10** | 12 | 257 |
-| 257 good | 249 | 6 | 2 |
+| 279 bad | **4** | 8 | 267 |
+| 257 good | 239 | 11 | 7 |
 
-Caught (failed or sent to a person): 96.4%, likely range 93.5 to 98.0%. Target was 98%.
+| | Bad caught (target 98%) | Good flagged (limit 5%) |
+| --- | --- | --- |
+| First version, one network | 96.4% | 3.1% |
+| **Current version, five networks** | **98.6%** (likely range 96.4 to 99.4) | **7.0%** (likely range 4.5 to 10.8) |
+| Expected from Train photos | 99.1% | 4.5% |
 
 What to know before quoting this:
+- **The gain is mostly a stricter limit, not a sharper model.** The ability to separate good from
+  bad barely moved (AUROC 0.9933 to 0.9937). More misses caught, more good parts flagged.
+- **These test photos are used up.** They have now scored three versions. Do not tune against
+  them again. The next honest test needs new photos.
 - **It is one tiny screw type on one camera.** It says nothing yet about M8 bolts.
 - **Brightness does much of the work.** Many bad heads are simply darker. A rule using only average
-  brightness catches 95.0% and flags 4.7% of good ones. The network is better, but not by much.
+  brightness catches 95.0% and flags 4.7% of good ones.
 - **The background gives hints.** With the head hidden, a model still scored 0.78 (0.5 is chance),
-  so good and bad photos were probably taken in different conditions. The final model has the
-  background blacked out. That also hides loose chips lying beside the head.
-- **An earlier trial was also scored on the test photos** before the final version was chosen. The
-  choice itself used only held-out training photos.
-- Most of the 10 misses look normal to the eye, so some labels may depend on things not visible here.
+  so good and bad photos were probably taken in different conditions. The background is blacked out.
+- **The remaining misses look normal to the eye.** The labels may depend on something these photos
+  do not show, so better light and resolution should help more than a bigger model.
+- Tried and dropped: flagging loose chips beside the head. The model already caught every such photo.
 
 ## Decisions
 
@@ -88,11 +96,11 @@ Each step has a gate. Do not start the next until it passes.
 ### 1. Surface defects on real photos
 - [x] Download `HEAD.rar`, train on the Train folders, score the Test folders
 - [x] Remove the llava-phi3 stage
-- [ ] Improve the head model using Train photos only: compare several random starts, average them
+- [x] Improve the head model using Train photos only (five networks averaged)
 - [ ] Download `BODY.rar` and train on threads (needs about 8 GB free)
 
 **Gate:** at least 98% of NG caught with under 5% of OK flagged, on the Test folders.
-Heads: flagged 3.1% (met), caught 96.4% (**not met**).
+Heads: caught 98.6% (met), flagged 7.0% (**not met**).
 
 ### 2. Prove size on a real camera
 - [ ] Borrow or buy: camera giving 0.025 mm per pixel or better (60 mm view needs 2,400 pixels),

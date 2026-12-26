@@ -75,13 +75,19 @@ class SurfaceModel:
         self.crop, self.low, self.high = tuple(saved["crop"]), saved["low"], saved["high"]
         self.keep_radius = saved["keep_radius"]
         self.where = device()
-        self.network = build(pretrained=False)
-        self.network.load_state_dict(saved["state"])
-        self.network.to(self.where)
+        self.networks = []
+        for state in saved["states"]:
+            network = build(pretrained=False)
+            network.load_state_dict(state)
+            self.networks.append(network.to(self.where))
+
+    def score(self, crops: np.ndarray) -> np.ndarray:
+        """Mean score of the networks for crops from load_crop."""
+        crops = keep_centre(crops, self.keep_radius)
+        return np.mean([scores(network, crops, self.where) for network in self.networks], axis=0)
 
     def inspect(self, path: Path) -> dict:
-        crops = keep_centre(load_crop(path, self.crop)[None], self.keep_radius)
-        score = float(scores(self.network, crops, self.where)[0])
+        score = float(self.score(load_crop(path, self.crop)[None])[0])
         return {"decision": decide(score, self.low, self.high), "defect_score": round(score, 4),
                 "review_band": [round(self.low, 4), round(self.high, 4)]}
 

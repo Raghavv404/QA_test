@@ -3,8 +3,10 @@
     python -m surface.train --data data/m2_screw/images/HEAD --crop 252 302 96 96 --keep-radius 68 \
         --out outputs/surface/m2_head
 
-Expects Train/OK, Train/NG, Test/OK and Test/NG. Thresholds come from a fifth of Train
-that the network never learns from. Test is scored once, at the end.
+Expects Train/OK and Train/NG. Trains five networks, each on four fifths of the photos.
+Every photo is scored by the one network that never saw it, and the limits come from those
+scores. The saved model averages all five. This script never opens the Test folder: use
+surface.evaluate for that, once, after every choice is made.
 """
 
 import argparse
@@ -38,13 +40,15 @@ def load_split(folder: Path, crop) -> tuple[np.ndarray, np.ndarray, list[str]]:
     return crops, np.array(labels), [f"{p.parent.name}/{p.name}" for p in files]
 
 
-def holdout(labels: np.ndarray, blocks: int = 20, every: int = 5) -> np.ndarray:
-    """Hold out whole runs of neighbouring files, since neighbours may show the same screw."""
-    mask = np.zeros(len(labels), bool)
+def assign_folds(labels: np.ndarray, folds: int = 5, blocks_per_fold: int = 4) -> np.ndarray:
+    """Give every photo a fold. Runs of neighbouring files stay together, since neighbours
+    may show the same screw."""
+    result = np.empty(len(labels), int)
     for label in np.unique(labels):
-        for i, block in enumerate(np.array_split(np.flatnonzero(labels == label), blocks)):
-            mask[block] = i % every == every - 1
-    return mask
+        blocks = np.array_split(np.flatnonzero(labels == label), folds * blocks_per_fold)
+        for i, block in enumerate(blocks):
+            result[block] = i % folds
+    return result
 
 
 def review_band(score: np.ndarray, label: np.ndarray, miss: float, false_fail: float):
@@ -65,13 +69,20 @@ def report(score: np.ndarray, label: np.ndarray, low: float, high: float) -> dic
             "good_to_review": int(((good >= low) & (good <= high)).sum())}
 
 
-def augment(batch: torch.Tensor, generator: np.random.Generator) -> torch.Tensor:
-    batch = torch.rot90(batch, int(generator.integers(4)), (2, 3))
-    if generator.random() < 0.5:
-        batch = batch.flip(3)
-    shift = tuple(int(s) for s in generator.integers(-8, 9, 2))
-    gain = torch.as_tensor(generator.uniform(0.85, 1.15, (len(batch), 1, 1, 1)), dtype=torch.float32)
-    return torch.roll(batch, shift, (2, 3)) * gain.to(batch.device)
+def augment(images: torch.Tensor, generator: np.random.Generator) -> torch.Tensor:
+    """Turn each image by any angle, maybe mirror it, and vary position, size and brightness."""
+    n = len(images)
+    angle, size = generator.uniform(0, 2 * np.pi, n), generator.uniform(0.95, 1.05, n)
+    mirror, shift = generator.choice([-1.0, 1.0], n), generator.uniform(-0.05, 0.05, (n, 2))
+    cos, sin = np.cos(angle) * size, np.sin(angle) * size
+    matrix = np.stack([np.stack([cos * mirror, -sin, shift[:, 0]], 1),
+                       np.stack([sin * mirror, cos, shift[:, 1]], 1)], 1)
+    grid = nn.functional.affine_grid(torch.as_tensor(matrix, dtype=torch.float32),
+                                     (n, 1, *images.shape[1:]), align_corners=False)
+    turned = nn.functional.grid_sample(images[:, None].float(), grid.to(images.device),
+                                       align_corners=False)
+    gain = torch.as_tensor(generator.uniform(0.85, 1.15, (n, 1, 1)), dtype=torch.float32)
+    return turned[:, 0] * gain.to(images.device)
 
 
 def train(crops, labels, epochs: int, seed: int, where: str) -> nn.Module:
@@ -82,20 +93,19 @@ def train(crops, labels, epochs: int, seed: int, where: str) -> nn.Module:
     batches = len(crops) // 32
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, 3e-4, total_steps=epochs * batches)
     loss_function = nn.BCEWithLogitsLoss()
-    for epoch in range(epochs):
-        network.train()
-        order, total = generator.permutation(len(crops)), 0.0
+    images = torch.as_tensor(crops).to(where)
+    targets = torch.as_tensor(labels, dtype=torch.float32).to(where)
+    network.train()
+    for _ in range(epochs):
+        order = torch.as_tensor(generator.permutation(len(crops))).to(where)
         for i in range(batches):
             pick = order[32 * i:32 * (i + 1)]
-            target = torch.as_tensor(labels[pick], dtype=torch.float32).to(where)
-            batch = augment(to_tensor(crops[pick]).to(where), generator)
-            loss = loss_function(network(batch)[:, 0], target)
+            batch = to_tensor(augment(images[pick], generator)).contiguous()
+            loss = loss_function(network(batch)[:, 0], targets[pick])
             optimiser.zero_grad()
             loss.backward()
             optimiser.step()
             schedule.step()
-            total += loss.item()
-        print(f"epoch {epoch + 1}/{epochs} loss {total / batches:.4f}", flush=True)
     return network
 
 
@@ -105,42 +115,37 @@ def main():
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--crop", type=int, nargs=4, required=True, metavar=("X", "Y", "W", "H"))
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--epochs", type=int, default=6)
+    parser.add_argument("--epochs", type=int, default=8)
+    parser.add_argument("--folds", type=int, default=5)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-miss", type=float, default=0.01, help="Bad parts allowed to pass")
     parser.add_argument("--max-false-fail", type=float, default=0.01, help="Good parts allowed to fail")
-    parser.add_argument("--skip-test", action="store_true",
-                        help="Report held-out training photos only, for comparing settings")
     parser.add_argument("--keep-radius", type=int, default=0, metavar="PIXELS",
                         help="Black out everything outside this radius (of the 160 px input)")
     parser.add_argument("--hide-centre", type=int, default=0, metavar="PIXELS",
                         help="Control test: black out a disc of this radius so only background is left")
     args = parser.parse_args()
-    started, where = time.monotonic(), device()
-    crops, labels, _ = load_split(args.data / "Train", args.crop)
+    where = device()
+    crops, labels, names = load_split(args.data / "Train", args.crop)
     crops = keep_centre(crops, args.keep_radius)
     if args.hide_centre:
         for image in crops:
             cv2.circle(image, (image.shape[1] // 2, image.shape[0] // 2), args.hide_centre, 0, -1)
-    held = holdout(labels)
-    network = train(crops[~held], labels[~held], args.epochs, args.seed, where)
-    held_scores = scores(network, crops[held], where)
-    low, high = review_band(held_scores, labels[held], args.max_miss, args.max_false_fail)
-    result = {"low": low, "high": high, "seed": args.seed, "crop": args.crop,
-              "validation": report(held_scores, labels[held], low, high)}
-    saved = {"held": held_scores, "held_label": labels[held]}
-    if not args.skip_test and not args.hide_centre:
-        test_crops, test_labels, names = load_split(args.data / "Test", args.crop)
-        test_scores = scores(network, keep_centre(test_crops, args.keep_radius), where)
-        result["test"] = report(test_scores, test_labels, low, high)
-        result["missed"] = [n for n, s, l in zip(names, test_scores, test_labels) if l == 1 and s < low]
-        result["false_fails"] = [n for n, s, l in zip(names, test_scores, test_labels) if l == 0 and s > high]
-        saved.update(test=test_scores, test_label=test_labels, names=names)
-    result["seconds"] = round(time.monotonic() - started)
+    fold, unseen, states = assign_folds(labels, args.folds), np.empty(len(labels)), []
+    for k in range(args.folds):
+        started, out = time.monotonic(), fold == k
+        network = train(crops[~out], labels[~out], args.epochs, args.seed + k, where)
+        unseen[out] = scores(network, crops[out], where)
+        states.append({name: value.cpu() for name, value in network.state_dict().items()})
+        print(f"model {k + 1}/{args.folds}: AUROC {report(unseen[out], labels[out], 0, 1)['auroc']} "
+              f"on unseen photos, {time.monotonic() - started:.0f} s", flush=True)
+    low, high = review_band(unseen, labels, args.max_miss, args.max_false_fail)
+    result = {"low": low, "high": high, "crop": args.crop, "keep_radius": args.keep_radius,
+              "unseen_training_photos": report(unseen, labels, low, high)}
     args.out.mkdir(parents=True, exist_ok=True)
-    torch.save({"state": {k: v.cpu() for k, v in network.state_dict().items()},
-                "crop": list(args.crop), "keep_radius": args.keep_radius, "low": low, "high": high}, args.out / "model.pt")
-    np.savez(args.out / "scores.npz", **saved)
+    torch.save({"states": states, "crop": list(args.crop), "keep_radius": args.keep_radius,
+                "low": low, "high": high}, args.out / "model.pt")
+    np.savez(args.out / "unseen_scores.npz", score=unseen, label=labels, name=names, fold=fold)
     (args.out / "report.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
 

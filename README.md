@@ -162,7 +162,8 @@ Rizki Putra Prastio and Rodik Wahyu Indrawan, 2026, CC BY 4.0, doi 10.17632/2y6m
 Download `HEAD.rar` in a browser and unpack it into `data/m2_screw/images/`.
 
 ```bash
-python -m surface.train --data data/m2_screw/images/HEAD --crop 252 302 96 96 --keep-radius 68 --epochs 8 --out outputs/surface/m2_head
+python -m surface.train --data data/m2_screw/images/HEAD --crop 252 302 96 96 --keep-radius 68 --out outputs/surface/m2_head
+python -m surface.evaluate --model outputs/surface/m2_head/model.pt --data data/m2_screw/images/HEAD
 python -m surface.model --model outputs/surface/m2_head/model.pt --image photo.png
 ```
 

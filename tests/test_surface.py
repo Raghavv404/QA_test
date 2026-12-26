@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from surface.model import INPUT_SIZE, decide, keep_centre, load_crop
-from surface.train import holdout, report, review_band
+from surface.train import assign_folds, report, review_band
 
 
 def test_unclear_scores_go_to_a_person():
@@ -28,11 +28,12 @@ def test_cleanly_separated_scores_need_no_review_band():
     assert low == high == pytest.approx(0.5)
 
 
-def test_holdout_takes_whole_blocks_from_both_classes():
+def test_folds_are_balanced_and_keep_neighbours_together():
     labels = np.array([0] * 100 + [1] * 100)
-    mask = holdout(labels)
-    assert mask[labels == 0].sum() == mask[labels == 1].sum() == 20
-    assert np.abs(np.diff(mask[labels == 0].astype(int))).sum() <= 8
+    fold = assign_folds(labels)
+    for k in range(5):
+        assert (fold[labels == 0] == k).sum() == (fold[labels == 1] == k).sum() == 20
+    assert (np.diff(fold[:100]) != 0).sum() == 19
 
 
 def test_crop_must_fit_inside_the_photo(tmp_path):
